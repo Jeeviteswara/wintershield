@@ -1,0 +1,21 @@
+# secrets and local config - never commit
+.env
+.env.*
+!.env.example
+*.pem
+.aws/
+samconfig.toml
+
+# build output
+.aws-sam/
+frontend/dist/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

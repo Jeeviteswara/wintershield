@@ -1,0 +1,167 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: WinterShield - winter relief request prioritisation and allocation (hackathon MVP)
+
+Parameters:
+  DemoKey:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: Secret used by POST /admin/reset to reload demo data
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    CodeUri: src/
+    MemorySize: 256
+    Timeout: 20
+    Environment:
+      Variables:
+        ZONES_TABLE: !Ref ZonesTable
+        REQUESTS_TABLE: !Ref RequestsTable
+        INVENTORY_TABLE: !Ref InventoryTable
+        VOLUNTEERS_TABLE: !Ref VolunteersTable
+        TASKS_TABLE: !Ref TasksTable
+        ACTIVITY_TABLE: !Ref ActivityTable
+
+Resources:
+  # ---------- HTTP API ----------
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST, PATCH, OPTIONS]
+        AllowHeaders: [content-type, x-demo-key]
+
+  # ---------- Lambda functions ----------
+  ReadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: read_handler.handler
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref ZonesTable}
+        - DynamoDBReadPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref InventoryTable}
+        - DynamoDBReadPolicy: {TableName: !Ref VolunteersTable}
+        - DynamoDBReadPolicy: {TableName: !Ref TasksTable}
+        - DynamoDBReadPolicy: {TableName: !Ref ActivityTable}
+      Events:
+        Dashboard: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /dashboard, Method: GET}}
+
+  RequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: requests_handler.handler
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref ZonesTable}
+        - DynamoDBReadPolicy: {TableName: !Ref InventoryTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref ActivityTable}
+      Events:
+        Create: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /requests, Method: POST}}
+        Override: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /requests/{id}, Method: PATCH}}
+
+  AllocateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: allocate_handler.handler
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref ZonesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref InventoryTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref VolunteersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref TasksTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref ActivityTable}
+      Events:
+        Allocate: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /allocate, Method: POST}}
+
+  TasksFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: tasks_handler.handler
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref ZonesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref InventoryTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref VolunteersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref TasksTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref ActivityTable}
+      Events:
+        List: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /tasks, Method: GET}}
+        Act: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /tasks/{id}, Method: PATCH}}
+
+  WeatherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: weather_handler.handler
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref ZonesTable}
+      Events:
+        Every30Min:
+          Type: ScheduleV2          # Amazon EventBridge Scheduler
+          Properties:
+            ScheduleExpression: rate(30 minutes)
+        Refresh: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /weather/refresh, Method: POST}}
+
+  AdminFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: admin_handler.handler
+      Timeout: 60
+      Environment:
+        Variables:
+          DEMO_KEY: !Ref DemoKey
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref ZonesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref InventoryTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref VolunteersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref TasksTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref ActivityTable}
+      Events:
+        Reset: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /admin/reset, Method: POST}}
+
+  # ---------- DynamoDB (provisioned 2 RCU / 2 WCU each = 12 + 12, inside the 25/25 always-free tier) ----------
+  ZonesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      AttributeDefinitions: [{AttributeName: zoneId, AttributeType: S}]
+      KeySchema: [{AttributeName: zoneId, KeyType: HASH}]
+      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+  RequestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      AttributeDefinitions: [{AttributeName: requestId, AttributeType: S}]
+      KeySchema: [{AttributeName: requestId, KeyType: HASH}]
+      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+  InventoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      AttributeDefinitions: [{AttributeName: itemType, AttributeType: S}]
+      KeySchema: [{AttributeName: itemType, KeyType: HASH}]
+      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+  VolunteersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      AttributeDefinitions: [{AttributeName: volunteerId, AttributeType: S}]
+      KeySchema: [{AttributeName: volunteerId, KeyType: HASH}]
+      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+  TasksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      AttributeDefinitions: [{AttributeName: taskId, AttributeType: S}]
+      KeySchema: [{AttributeName: taskId, KeyType: HASH}]
+      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+  ActivityTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      AttributeDefinitions: [{AttributeName: eventId, AttributeType: S}]
+      KeySchema: [{AttributeName: eventId, KeyType: HASH}]
+      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+
+Outputs:
+  ApiUrl:
+    Description: Paste this into frontend/.env as VITE_API_URL (and into Amplify environment variables)
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com"
