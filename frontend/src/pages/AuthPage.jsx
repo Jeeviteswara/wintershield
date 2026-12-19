@@ -1,8 +1,7 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import * as auth from "../auth.js";
-import { Brand } from "../components/Shell.jsx";
 import RiskMap from "../components/RiskMap.jsx";
-import { RiskPill, RISK_ORDER } from "../components/ui.jsx";
+import { Divider, RiskPill, RISK_ORDER } from "../components/ui.jsx";
 
 export default function AuthPage({ network, onSignedIn }) {
   const [mode, setMode] = useState("signin"); // signin | signup | confirm | newpass | forgot | reset
@@ -11,6 +10,12 @@ export default function AuthPage({ network, onSignedIn }) {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
+  const formRef = useRef(null), mapRef = useRef(null);
+  const go = (m) => {
+    setMode(m); setError(""); setInfo("");
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => formRef.current?.querySelector("input")?.focus({ preventScroll: true }), 450);
+  };
   const set = (k) => (e) => { setForm({ ...form, [k]: e.target.value }); setError(""); };
 
   async function run(fn) {
@@ -69,12 +74,29 @@ export default function AuthPage({ network, onSignedIn }) {
     newpass: "Set a new password", forgot: "Reset your password", reset: "Choose a new password" }[mode];
 
   return (
+    <div className="gold-auth">
+      <nav className="gold-nav">
+        <span className="gold-logo">WinterShield</span>
+        <div className="links">
+          <button type="button" onClick={() => mapRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>Live map</button>
+          <button type="button" onClick={() => go("signin")}>Sign in</button>
+          <button type="button" onClick={() => go("signup")}>Create account</button>
+        </div>
+      </nav>
+      <header className="gold-hero">
+        <p className="eyebrow rise">Winter relief network · India</p>
+        <h1 className="rise d1">Warmth, food and first aid, delivered where it's <span className="gold-word">coldest</span>.</h1>
+        <p className="subtitle rise d2">Request winter relief from your region's WinterShield branch: North, East, West or South. Requests are
+          prioritised by need and tonight's live temperature, then delivered by local partners.</p>
+        <div className="hero-actions rise d3">
+          <button type="button" className="btn" onClick={() => go("signin")}>Sign in</button>
+          <button type="button" className="btn primary" onClick={() => go("signup")}>Create an account</button>
+        </div>
+      </header>
+      <Divider />
     <div className="auth">
-      <section className="auth-hero">
-        <Brand />
-        <h1>Warmth, food and first aid,<br />delivered where it's coldest.</h1>
-        <p>Request winter relief from your region's WinterShield branch: North, East, West or South. Requests are prioritised by need and
-          tonight's live temperature, then delivered by local partners.</p>
+      <section className="auth-hero" ref={mapRef}>
+        <h2 className="section-title">Tonight's cold</h2>
         <RiskMap cities={cities} regions={network?.regions} grid={network?.map} height={420} />
         <div className="hero-cities">
           {top.map((b) => (
@@ -88,7 +110,7 @@ export default function AuthPage({ network, onSignedIn }) {
       </section>
 
       <section className="auth-card-wrap">
-        <form className="auth-card" onSubmit={submit} noValidate>
+        <form className="auth-card" onSubmit={submit} noValidate ref={formRef}>
           <h2>{title}</h2>
           {!auth.authConfigured && <div className="flash bad">Set VITE_COGNITO_CLIENT_ID in frontend/.env</div>}
           {info && <div className="flash good">{info}</div>}
@@ -129,6 +151,8 @@ export default function AuthPage({ network, onSignedIn }) {
             use the temporary password from that email the first time you sign in.</p>
         </form>
       </section>
+    </div>
+      <footer className="gold-footer">WinterShield · Winter relief network · In an emergency, call 112</footer>
     </div>
   );
 }

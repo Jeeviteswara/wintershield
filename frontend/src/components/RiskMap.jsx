@@ -74,7 +74,7 @@ export const TEMP_STOPS = [[-15, "#1e3a8a"], [-5, "#2563eb"], [0, "#60a5fa"], [5
   [14, "#f7f1de"], [18, "#fde3a7"], [22, "#f9b35e"], [26, "#ef7a3c"], [32, "#c2261f"]];
 
 export function tempColor(v) {
-  if (v === null || v === undefined) return "#e7e2d6";
+  if (v === null || v === undefined) return "#2a2620";
   if (v <= TEMP_STOPS[0][0]) return TEMP_STOPS[0][1];
   for (let i = 1; i < TEMP_STOPS.length; i++) {
     const [t1, c1] = TEMP_STOPS[i];
@@ -94,7 +94,7 @@ const REGION_OF = [["north", ["jammu", "kashmir", "ladakh", "himachal", "punjab"
   ["west", ["gujarat", "maharashtra", "goa", "madhya pradesh", "chhattisgarh", "dadra", "daman"]],
   ["south", ["karnataka", "kerala", "tamil", "andhra", "telangana", "puducherry", "pondicherry", "lakshadweep"]]];
 export const REGION_COLOR = { north: "#93c5fd", east: "#c4b5fd", west: "#fcd34d", south: "#86efac" };
-export const REGION_INK = { north: "#1d4ed8", east: "#6d28d9", west: "#b45309", south: "#047857" };
+export const REGION_INK = { north: "#8fb0ff", east: "#c4adff", west: "#f0b75a", south: "#6fdbaa" };
 function regionOf(state) {
   const s = String(state || "").toLowerCase();
   for (const [r, keys] of REGION_OF) if (keys.some((k) => s.includes(k))) return r;
@@ -154,8 +154,8 @@ export default function RiskMap({ cities, regions, grid, selectedId, onSelect, f
       const picked = sel && contains(f, [sel.lat, sel.lon]);
       const dim = focusRegion && f._region !== focusRegion;
       layer.setStyle({
-        fillColor: mode === "regions" ? (REGION_COLOR[f._region] || "#e7e2d6") : tempColor(f._value),
-        fillOpacity: dim ? 0.25 : 0.92, color: picked ? "#0f172a" : "#ffffff",
+        fillColor: mode === "regions" ? (REGION_COLOR[f._region] || "#2a2620") : tempColor(f._value),
+        fillOpacity: dim ? 0.25 : 0.92, color: picked ? "#F6E3A6" : "#0B0B0D",
         weight: picked ? 1.8 : 0.35, opacity: picked ? 0.95 : 0.8,
       });
     });
@@ -169,7 +169,7 @@ export default function RiskMap({ cities, regions, grid, selectedId, onSelect, f
     for (const b of branches || []) {
       const selected = b.cityId === selectedId;
       const dim = focusRegion && b.region !== focusRegion;
-      const m = L.circleMarker([b.lat, b.lon], { radius: selected ? 7 : 4.5, color: "#ffffff", weight: selected ? 3 : 1.5,
+      const m = L.circleMarker([b.lat, b.lon], { radius: selected ? 7 : 4.5, color: "#0B0B0D", weight: selected ? 3 : 1.5,
         fillColor: RISK_COLOR[b.risk] || "#64748b", fillOpacity: dim ? 0.35 : 1, opacity: dim ? 0.4 : 1 }).addTo(g);
       m.bindTooltip(`<strong>${b.name}</strong>, ${b.state} · ${b.risk || "No data"}<br/>` +
         (typeof b.tempC === "number" ? `${Math.round(b.tempC)}°C now · ${Math.round(b.minFeelsC)}°C tonight` : "No reading") +

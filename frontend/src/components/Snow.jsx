@@ -34,7 +34,7 @@ export default function Snow() {
         if (f.x < -4) f.x = w + 4; else if (f.x > w + 4) f.x = -4;
         ctx.beginPath();
         ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(148, 175, 210, ${f.a})`;
+        ctx.fillStyle = `rgba(246, 227, 166, ${(f.a * 0.45).toFixed(3)})`; // gold dust
         ctx.fill();
       }
       if (!reduce) raf = requestAnimationFrame(draw);

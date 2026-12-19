@@ -1,5 +1,6 @@
 import React from "react";
 import Icon from "./icons.jsx";
+import { Divider } from "./ui.jsx";
 
 export function Brand() {
   return (
@@ -50,6 +51,7 @@ export default function Shell({ user, nav, page, onNavigate, onSignOut, title, s
           ))}
           <button onClick={onSignOut}><Icon name="logout" size={18} /><span>Sign out</span></button>
         </nav>
+        <Divider />
         <div className="content">{children}</div>
       </div>
     </div>

@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
 import { signOut } from "./auth.js";
 import "./styles.css";
+import "./theme-gold.css";
+import "./effects.js";
 
 class ErrorBoundary extends React.Component {
   constructor(props) { super(props); this.state = { error: null }; }

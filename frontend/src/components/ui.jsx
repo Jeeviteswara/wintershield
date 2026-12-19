@@ -146,3 +146,8 @@ export function duration(seconds) {
   const h = Math.floor(t / 3600), m = Math.round((t % 3600) / 60);
   return m ? `${h} h ${m} min` : `${h} h`;
 }
+
+// Gold divider: a pulsing ✦ between two shimmering lines
+export function Divider() {
+  return <div className="gold-divider" aria-hidden="true"><span className="ln" /><span className="star">✦</span><span className="ln" /></div>;
+}
