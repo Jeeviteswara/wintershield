@@ -109,7 +109,7 @@ def fresh():
 # ---------- setup ----------
 
 def test_setup_creates_branches_each_with_own_partners_and_stock():
-    assert len(catalog.BRANCHES) == 18 and all(len(catalog.BRANCHES_IN[r]) >= 4 for r in catalog.REGION_IDS)
+    assert len(catalog.BRANCHES) == 42 and all(len(catalog.BRANCHES_IN[r]) >= 10 for r in catalog.REGION_IDS)
     parts = db.scan_all("partners")
     assert len(parts) == 3 * len(catalog.BRANCHES)
     assert all(len(partners(b["branchId"])) == 3 for b in catalog.BRANCHES)
@@ -120,7 +120,8 @@ def test_setup_creates_branches_each_with_own_partners_and_stock():
     for b in catalog.BRANCHES:                                                 # a fixed spot inside its city, not the centre
         c = catalog.CITY_BY_ID[b["cityId"]]
         assert 1.5 < travel.straight_km(b["lat"], b["lon"], c["lat"], c["lon"]) < 6.5 and c["region"] == b["region"]
-    assert len(catalog.CITIES) == 54 and all(c["region"] in catalog.REGION_IDS for c in catalog.CITIES)
+    assert len(catalog.CITIES) == 150 and len({c["cityId"] for c in catalog.CITIES}) == 150
+    assert all(c["region"] in catalog.REGION_IDS for c in catalog.CITIES)
 
 
 def test_setup_never_deletes_real_orders():
@@ -144,8 +145,8 @@ def test_order_goes_to_nearest_branch_in_region_scored_and_auto_assigned():
     assert stored["status"] == "ASSIGNED"
     p = db.get("partners", branchId="north-srinagar", partnerId=stored["partnerId"])
     assert p and p["activeOrderId"] == o["orderId"] and not p.get("simulated")
-    _, o2 = place("c2", "shimla")                                              # no Shimla branch: nearest is Chandigarh
-    assert order(o2["orderId"])["branchId"] == "north-chandigarh"
+    _, o2 = place("c2", "manali")                                              # no Manali branch: nearest is Shimla
+    assert order(o2["orderId"])["branchId"] == "north-shimla"
     _, o3 = place("c3", "chennai", locality=area("Kolathur", 13.12, 80.21, "Tamil Nadu", "Chennai"))
     got = order(o3["orderId"])
     assert got["branchId"] == "south-chennai" and got["localityName"] == "Kolathur" and got["localityTown"] == "Chennai"
@@ -185,10 +186,11 @@ def test_each_branch_has_its_own_queue_and_dispatches_by_priority():
 
 
 def test_delivery_lifecycle_waits_for_customer_confirmation_then_history():
-    _, o = place("c1", "shimla")
+    _, o = place("c1", "manali")
     oid = o["orderId"]
     est = o["travelSeconds"]
-    assert 50 < o["distanceKm"] < 120 and 1.5 * 3600 < est < 4 * 3600        # Chandigarh branch -> Shimla by road
+    assert order(oid)["branchId"] == "north-shimla"
+    assert 100 < o["distanceKm"] < 200 and 2.5 * 3600 < est < 6 * 3600        # Shimla branch -> Manali by road
     tick(2)
     assert order(oid)["status"] == "ON_THE_WAY" and order(oid)["etaSeconds"] == est
     tick(est - 60)
@@ -197,7 +199,7 @@ def test_delivery_lifecycle_waits_for_customer_confirmation_then_history():
     assert order(oid)["status"] == "DELIVERED"
     tick(3600)
     assert order(oid)["status"] == "DELIVERED"                                # real orders wait for the customer
-    freed = db.get("partners", branchId="north-chandigarh", partnerId=order(oid)["partnerId"])
+    freed = db.get("partners", branchId="north-shimla", partnerId=order(oid)["partnerId"])
     assert not freed.get("activeOrderId") and freed["deliveries"] == 1        # partner freed, counted
 
     _, mine = call(customer_handler, "GET /me/orders", sub="c1")
@@ -208,12 +210,12 @@ def test_delivery_lifecycle_waits_for_customer_confirmation_then_history():
     _, mine = call(customer_handler, "GET /me/orders", sub="c1")
     assert mine["current"] == [] and mine["history"][0]["orderId"] == oid
     h = mine["history"][0]
-    assert h["status"] == "COMPLETED" and h["acknowledgedAt"] and h["city"] == "Shimla" and h["lines"]
+    assert h["status"] == "COMPLETED" and h["acknowledgedAt"] and h["city"] == "Manali" and h["lines"]
     ov = admin("GET /hq/overview")
-    b = branch_view(ov, "north-chandigarh")
+    b = branch_view(ov, "north-shimla")
     assert oid not in [x["orderId"] for x in b["waiting"] + b["ongoing"]]                 # gone from active
     assert any("confirmed receipt" in a["details"] for a in b["activity"])
-    for q in ({}, {"region": "north"}, {"branch": "north-chandigarh"}):                    # kept in history
+    for q in ({}, {"region": "north"}, {"branch": "north-shimla"}):                        # kept in history
         assert oid in [x["orderId"] for x in admin("GET /hq/history", query=q)["orders"]]
     assert oid not in [x["orderId"] for x in admin("GET /hq/history", query={"branch": "north-delhi"})["orders"]]
     assert oid not in [x["orderId"] for x in admin("GET /hq/history", query={"region": "south"})["orders"]]
@@ -307,7 +309,8 @@ def test_simulation_sends_orders_to_nearest_branches_and_runs_by_priority_then_c
     assert prev["simulation"]["completed"] == 20
     assert all({"ON_THE_WAY", "DELIVERED"} <= s for s in stages.values())     # visible stages
     assert all(reassign_ok)                                                    # a freed partner always takes the top order
-    assert order(real["orderId"])["partnerId"].startswith("north-chandigarh-p")  # real order kept its real partner
+    real_branch = order(real["orderId"])["branchId"]
+    assert order(real["orderId"])["partnerId"].startswith(f"{real_branch}-p")   # real order kept its real partner
     log = " ".join(a["details"] for a in db.scan_all("activity"))
     assert "Priority score:" in log and "available again" in log and prev["feed"]
 
@@ -334,10 +337,10 @@ def test_simulation_is_repeatable():
 def test_travel_estimates():
     import travel
     local = travel.estimate("north-delhi", 28.61, 77.21)                       # inside the branch's own city
-    shimla = travel.estimate("north-chandigarh", 31.10, 77.17)
-    leh = travel.estimate("north-srinagar", 34.16, 77.58)
+    mid = travel.estimate("north-chandigarh", 31.10, 77.17)                     # Chandigarh -> Shimla
+    far = travel.estimate("north-srinagar", 34.16, 77.58)                       # Srinagar -> Leh
     assert local["distanceKm"] < 8 and 20 * 60 < local["travelSeconds"] < 45 * 60
-    assert leh["travelSeconds"] > shimla["travelSeconds"] > local["travelSeconds"]
+    assert far["travelSeconds"] > mid["travelSeconds"] > local["travelSeconds"]
     assert travel.describe(3600 * 7 + 1800) == "7 h 30 min" and travel.describe(1500) == "25 min"
 
 
@@ -350,13 +353,13 @@ def _stock(branch_id, item="blanket"):
 
 def test_customer_can_cancel_within_an_hour_even_on_the_way_and_partner_moves_on():
     before = _stock("north-chandigarh")
-    busy = [place(f"n{i}", c, urgency="week")[1]["orderId"] for i, c in enumerate(("shimla", "ludhiana", "amritsar"))]
+    busy = [place(f"n{i}", c, urgency="week")[1]["orderId"] for i, c in enumerate(("patiala", "ludhiana", "ambala"))]
     _, waiting = place("n9", "chandigarh", urgency="tonight")
     assert {order(x)["branchId"] for x in busy + [waiting["orderId"]]} == {"north-chandigarh"}
     assert order(waiting["orderId"])["status"] == "ALLOCATED"                 # all 3 Chandigarh partners busy
     tick(2)
-    shimla = order(busy[0])
-    assert shimla["status"] == "ON_THE_WAY"
+    first = order(busy[0])
+    assert first["status"] == "ON_THE_WAY"
     _, mine = call(customer_handler, "GET /me/orders", sub="n0")
     assert mine["current"][0]["canCancel"] and mine["current"][0]["cancelUntil"]
 
@@ -366,7 +369,7 @@ def test_customer_can_cancel_within_an_hour_even_on_the_way_and_partner_moves_on
     assert s == 200 and out["status"] == "CANCELLED"
     got = order(busy[0])
     assert got["status"] == "CANCELLED" and got["cancelledAt"]                # kept in the database
-    freed = db.get("partners", branchId="north-chandigarh", partnerId=shimla["partnerId"])
+    freed = db.get("partners", branchId="north-chandigarh", partnerId=first["partnerId"])
     assert freed.get("activeOrderId") == waiting["orderId"]                   # partner went straight to the waiting order
     assert not freed.get("deliveries")                                        # a cancelled trip isn't a delivery
 

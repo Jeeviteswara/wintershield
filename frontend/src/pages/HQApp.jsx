@@ -213,11 +213,16 @@ function RegionDot({ id }) {
   return <span className="region-bar" style={{ background: REGION_INK[id] }} />;
 }
 
-function BranchTable({ region, onOpen, selected }) {
+function BranchTable({ region, onOpen, selected, limit }) {
+  const [all, setAll] = useState(false);
+  const sorted = limit ? [...region.branches].sort((a, z) => z.summary.active - a.summary.active || a.branch.label.localeCompare(z.branch.label))
+    : region.branches;
+  const rows = limit && !all ? sorted.slice(0, limit) : sorted;
   return (
+    <>
     <table className="table compact branch-table">
       <thead><tr><th>Branch</th><th>Active</th><th>Waiting</th><th>Being delivered</th><th>Awaiting confirmation</th><th>Completed</th><th>Partners free</th><th>Stock left</th><th /></tr></thead>
-      <tbody>{region.branches.map((b) => (
+      <tbody>{rows.map((b) => (
         <tr key={b.branch.branchId} className={`clickable ${selected === b.branch.branchId ? "picked" : ""}`} onClick={() => onOpen(b.branch.branchId)}>
           <td className="nowrap"><strong>{b.branch.label}</strong>{b.branch.cityId && <div className="muted small">{b.branch.state}</div>}</td>
           <td><b>{b.summary.active}</b></td><td>{b.summary.waiting}</td><td>{b.summary.delivering}</td>
@@ -227,6 +232,11 @@ function BranchTable({ region, onOpen, selected }) {
         </tr>
       ))}</tbody>
     </table>
+    {limit && sorted.length > limit && (
+      <button className="link show-all" onClick={() => setAll(!all)}>
+        {all ? "Show fewer branches" : `Show all ${sorted.length} branches`}</button>
+    )}
+    </>
   );
 }
 
@@ -256,7 +266,7 @@ function RegionBoard({ region, onOpen }) {
           <span><b>{region.summary.partnersFree}/{region.summary.partnersTotal}</b> partners free</span>
         </div>
       </header>
-      <BranchTable region={region} onOpen={onOpen} />
+      <BranchTable region={region} onOpen={onOpen} limit={5} />
       {open.length > 0 && (
         <div className="board-grid">
           <div>

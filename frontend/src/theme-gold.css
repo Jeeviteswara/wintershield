@@ -396,3 +396,7 @@ label small, .field small, label .muted, .field .muted { font-family: var(--gara
 .branch-meta { display: flex; flex-direction: column; }
 .branch-meta strong { font-family: var(--cinzel); letter-spacing: .12em; font-size: 16px; color: var(--gold-hi); text-transform: uppercase; }
 .nearest-branch { display: flex; align-items: center; gap: 8px; font-size: 16px; color: var(--gold-hi); }
+.show-all { margin: -6px 0 14px; }
+.depot { cursor: default; }
+.depot i { left: 50%; top: 50%; }
+.depot span { left: 14px; top: -2px; }

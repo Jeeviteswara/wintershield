@@ -11,16 +11,35 @@ DISPATCHED = ("ASSIGNED", "ON_THE_WAY", "DELIVERED")
 LEGACY_IDS = [r["branchId"] for r in REGIONS]  # orders placed before branches existed used the region id
 
 
-def branch_snapshot(branch_id, grid, now=None, activity_limit=40):
+def load_all():
+    """Orders, partners and stock for every branch in one scan per table (fast even with many branches)."""
+    out = {"orders": {}, "partners": {}, "inventory": {}}
+    for name in out:
+        for item in db.scan_all(name):
+            out[name].setdefault(item["branchId"], []).append(item)
+    return out
+
+
+def branch_snapshot(branch_id, grid, now=None, activity_limit=40, data=None):
     now = now or datetime.now(timezone.utc)
-    stored = db.get("branches", branchId=branch_id) or {}
-    info = BRANCH_BY_ID.get(branch_id, {"branchId": branch_id, "region": branch_id, "name": REGION_NAMES.get(branch_id)})
-    weather = O.city_weather(grid, info.get("cityId")) if info.get("cityId") else stored.get("weather")
-    orders = O.enrich_for_branch(db.query("orders", "branchId", branch_id, index="byBranch"), grid, now)
-    inventory = db.query("inventory", "branchId", branch_id)
+    info = BRANCH_BY_ID.get(branch_id)
+    if info:
+        weather = O.city_weather(grid, info["cityId"])
+    else:  # a region id: orders placed before branches existed
+        info = {"branchId": branch_id, "region": branch_id, "name": REGION_NAMES.get(branch_id)}
+        weather = (db.get("branches", branchId=branch_id) or {}).get("weather")
+    if data is None:
+        raw_orders = db.query("orders", "branchId", branch_id, index="byBranch")
+        inventory = db.query("inventory", "branchId", branch_id)
+        raw_partners = db.query("partners", "branchId", branch_id)
+    else:
+        raw_orders = data["orders"].get(branch_id, [])
+        inventory = [dict(i) for i in data["inventory"].get(branch_id, [])]
+        raw_partners = data["partners"].get(branch_id, [])
+    orders = O.enrich_for_branch(raw_orders, grid, now)
     for i in inventory:
         i["label"] = ITEM_LABELS.get(i["itemType"], i["itemType"])
-    partners = sorted(db.query("partners", "branchId", branch_id), key=lambda p: (bool(p.get("simulated")), p.get("name", "")))
+    partners = sorted(raw_partners, key=lambda p: (bool(p.get("simulated")), p.get("name", "")))
     activity = db.query("activity", "branchId", branch_id, newest_first=True, limit=activity_limit)
 
     waiting = sorted([o for o in orders if o["status"] in WAITING], key=priority_key)
@@ -53,13 +72,14 @@ def _add(total, part):
     return total
 
 
-def region_views(grid, now=None):
+def region_views(grid, now=None, activity_limit=20):
     """The 4 regions, each with its branches' snapshots and summed totals."""
     now = now or datetime.now(timezone.utc)
+    data = load_all()
     out = []
     for r in REGIONS:
-        snaps = [branch_snapshot(b["branchId"], grid, now) for b in BRANCHES_IN[r["branchId"]]]
-        legacy = branch_snapshot(r["branchId"], grid, now)  # orders placed before branches existed
+        snaps = [branch_snapshot(b["branchId"], grid, now, activity_limit, data) for b in BRANCHES_IN[r["branchId"]]]
+        legacy = branch_snapshot(r["branchId"], grid, now, activity_limit, data)  # orders placed before branches existed
         if legacy["summary"]["active"]:
             snaps.append(legacy)
         summary = {}

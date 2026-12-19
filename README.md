@@ -1,6 +1,6 @@
 # ❄ WinterShield
 
-**A winter relief network for India. People order blankets, warm clothes, food packs and first-aid kits. India is split into 4 regions with 18 branches in major cities; each order goes to the branch nearest the customer's area, which has its own stock, its own 3 delivery partners and its own priority queue. Orders are ranked by a priority score that uses each city's live cold, and the system gives every free partner the highest-priority order in its branch automatically.**
+**A winter relief network for India. People order blankets, warm clothes, food packs and first-aid kits. India is split into 4 regions with 42 branches in major and cold-belt cities; each order goes to the branch nearest the customer's area, which has its own stock, its own 3 delivery partners and its own priority queue. Orders are ranked by a priority score that uses each city's live cold, and the system gives every free partner the highest-priority order in its branch automatically.**
 
 > Live app: _add Amplify URL_ · Demo video: _add link_ · Writeup: [`docs/WRITEUP.md`](docs/WRITEUP.md)
 
@@ -28,13 +28,13 @@ Customer: "I Received My Order" ─▶ COMPLETED (leaves the active lists, moves
 
 The delivery engine (`delivery.py`) moves deliveries along whenever the app is open and also runs every minute on EventBridge Scheduler.
 
-**Trip time for real orders** is estimated in `travel.py` from the distance between the branch and the customer's area: straight-line distance × 1.25 for roads (at least 2 km), at 25 km/h for the first 40 km (city roads) and 50 km/h after that, plus 20 minutes to load and hand over. Examples: Kolathur from the Chennai branch about 1 h, Shimla from the Chandigarh branch about 2 h 40 min, Leh from the Srinagar branch about 7 h 40 min. It's an estimate; there's no live traffic or routing. The customer sees the estimate, a countdown and the expected arrival time. Simulated orders keep a time-compressed 10–15 s trip for the demo.
+**Trip time for real orders** is estimated in `travel.py` from the distance between the branch and the customer's area: straight-line distance × 1.25 for roads (at least 2 km), at 25 km/h for the first 40 km (city roads) and 50 km/h after that, plus 20 minutes to load and hand over. Examples: Kolathur from the Chennai branch about 1 h, Manali from the Shimla branch about 4 h, Ooty from the Coimbatore branch about 2 h 30 min. It's an estimate; there's no live traffic or routing. The customer sees the estimate, a countdown and the expected arrival time. Simulated orders keep a time-compressed 10–15 s trip for the demo.
 
 **Priority score** = 100 × (0.40 urgency + 0.25 cold exposure + 0.20 waiting time + 0.15 unmet share). Bands: 0–39 Normal, 40–69 Elevated, 70–100 High.
 
 **Cold exposure / city risk** uses **tonight's lowest feels-like temperature** (next 12 h) from Open-Meteo, refreshed every 30 minutes: ≤2 °C Critical, ≤7 °C High, ≤12 °C Moderate, otherwise Low. Readings older than 3 h count at half weight. These are WinterShield workflow labels, not official IMD warnings.
 
-**Regions and branches:** North (18 cities; branches in Delhi, Chandigarh, Jaipur, Lucknow, Srinagar), East (15; Kolkata, Patna, Bhubaneswar, Guwahati), West (12; Mumbai, Ahmedabad, Pune, Bhopal, Nagpur), South (9; Bengaluru, Chennai, Hyderabad, Kochi). Each branch sits at a fixed spot 2–6 km from its city centre.
+**Regions and branches:** 150 places customers can order from and that have live weather (North 54, East 37, West 30, South 29). 42 of them have a branch: North 12 (Delhi, Chandigarh, Jaipur, Lucknow, Srinagar, Shimla, Dehradun, Jammu, Leh, Amritsar, Varanasi, Agra), East 10 (Kolkata, Patna, Bhubaneswar, Guwahati, Ranchi, Siliguri, Shillong, Imphal, Gangtok, Agartala), West 10 (Mumbai, Ahmedabad, Pune, Bhopal, Nagpur, Indore, Surat, Raipur, Jabalpur, Panaji), South 10 (Bengaluru, Chennai, Hyderabad, Kochi, Coimbatore, Madurai, Visakhapatnam, Vijayawada, Mysuru, Thiruvananthapuram). Each branch sits at a fixed spot 2–6 km from its city centre.
 
 **Use my location** turns the customer's position into their area and town (e.g. Kolathur, Chennai) with BigDataCloud's free reverse-geocoding service. WinterShield keeps only the area name and a position rounded to about 1 km, used to pick the nearest branch and estimate the trip.
 
@@ -58,7 +58,7 @@ On the main admin's **All regions** page, **Start simulation** creates 5 simulat
 | **AWS Amplify Hosting** | Builds and hosts the React app from GitHub |
 | **AWS SAM** | Everything above in `backend/template.yaml` |
 
-External: **Open-Meteo** (weather for all 54 cities in one call, no key) and **Leaflet** drawing India's district boundaries from [india-maps-data](https://github.com/udit-001/india-maps-data). There are no basemap tiles and no API keys.
+External: **Open-Meteo** (weather for all 150 places in one call every 30 minutes, about 7,200 of the 10,000 free calls a day; no key) and **Leaflet** drawing India's district boundaries from [india-maps-data](https://github.com/udit-001/india-maps-data). There are no basemap tiles and no API keys.
 
 **Cost:** DynamoDB runs on-demand. Cognito Lite, Lambda and EventBridge are well inside their free tiers; API Gateway and Amplify cost cents.
 
@@ -73,7 +73,7 @@ cd backend && pip install pytest && python -m pytest -q
 # 2. deploy
 sam build && sam deploy            # first time: sam deploy --guided  (DemoKey = an admin secret)
 
-# 3. create the 18 branches, each with its own stock and 3 partners, fetch weather (safe to re-run; never deletes orders)
+# 3. create the 42 branches, each with its own stock and 3 partners, fetch weather (safe to re-run; never deletes orders)
 curl -X POST "<ApiUrl>/admin/setup" -H "x-demo-key: <DemoKey>" -H "content-type: application/json" -d "{}"
 
 # 4. invite the main admin (they get an email with a temporary password)

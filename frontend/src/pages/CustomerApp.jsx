@@ -207,7 +207,7 @@ function OrderForm({ network, openCount, onPlaced, defaultName }) {
             <select value={cityId} onChange={(e) => { setCityId(e.target.value); setLocality(null); setLocMsg(""); setErrors({ ...errors, cityId: undefined }); }}>
               <option value="">Choose your city…</option>
               {regions.map((r) => (
-                <optgroup key={r.branchId} label={`${r.name} region (${r.hub} hub)`}>
+                <optgroup key={r.branchId} label={`${r.name} region`}>
                   {cities.filter((c) => c.region === r.branchId).sort((a, b) => a.name.localeCompare(b.name))
                     .map((c) => <option key={c.cityId} value={c.cityId}>{c.name}, {c.state}</option>)}
                 </optgroup>

@@ -122,6 +122,7 @@ Resources:
     Properties:
       Handler: hq_handler.handler
       Timeout: 60
+      MemorySize: 512   # the admin dashboard reads every branch; more memory also means a faster CPU
       Policies:
         - DynamoDBReadPolicy: {TableName: !Ref BranchesTable}
         - DynamoDBCrudPolicy: {TableName: !Ref OrdersTable}

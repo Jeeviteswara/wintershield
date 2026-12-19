@@ -2,7 +2,7 @@
 
 ## Who it's for
 - **People who need winter help**: families without heating, people sleeping outdoors, night shelters, community schools, and the volunteers who ask on their behalf.
-- **A relief organisation** with 18 branches across 4 regions (North, East, West, South) that hand out blankets, warm clothes, food packs and first-aid kits, and the **main admin** who runs it.
+- **A relief organisation** with 42 branches across 4 regions (North, East, West, South) that hand out blankets, warm clothes, food packs and first-aid kits, and the **main admin** who runs it.
 
 ## Why they'd use it this season
 December and January bring cold waves across North India. Shimla and Srinagar drop below freezing, and Delhi, Amritsar and Lucknow can feel close to 3–5 °C at night. Demand spikes in many cities at once, but each branch has limited stock and a few delivery partners. Requests usually arrive through calls and WhatsApp, so the most urgent ones get lost, stock is promised twice, and nobody knows whether help actually arrived.
@@ -18,7 +18,7 @@ December and January bring cold waves across North India. Shimla and Srinagar dr
 - **API Gateway**: HTTP API with a Cognito JWT authorizer.
 - **Lambda**: scoring, allocation, dispatch, the delivery engine, history and weather.
 - **DynamoDB**: every stock reservation and status change is a conditional transaction. Stock can't go negative and a partner can't hold two deliveries. Completed orders are never deleted.
-- **EventBridge Scheduler**: refreshes Open-Meteo weather for all 54 cities every 30 minutes and runs the delivery engine every minute.
+- **EventBridge Scheduler**: refreshes Open-Meteo weather for all 150 places every 30 minutes and runs the delivery engine every minute.
 - **Amplify**: hosts the web app from GitHub.
 - **AWS SAM**: deploys it all from one template.
 

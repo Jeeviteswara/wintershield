@@ -181,8 +181,10 @@ export default function RiskMap({ cities, regions, depots, grid, selectedId, onS
     // Branches: a gold diamond at each branch's spot, labelled with its city
     for (const d of depots || []) {
       const dim = focusRegion && d.region !== focusRegion;
-      L.marker([d.lat, d.lon], { interactive: false, opacity: dim ? 0.35 : 1, icon: L.divIcon({ className: `depot r-${d.region}`,
-        html: `<i></i><span>${d.name}</span>`, iconSize: [0, 0] }) }).addTo(g);
+      const label = focusRegion ? d.region === focusRegion : depots.length <= 20;
+      const m = L.marker([d.lat, d.lon], { opacity: dim ? 0.35 : 1, icon: L.divIcon({ className: `depot r-${d.region}`,
+        html: `<i></i>${label ? `<span>${d.name}</span>` : ""}`, iconSize: [12, 12] }) }).addTo(g);
+      m.bindTooltip(`<strong>${d.name} branch</strong>`, { direction: "top", offset: [0, -6], className: "map-tip" });
     }
     if (!depots) for (const r of regions || []) {
       L.marker([r.lat, r.lon], { interactive: false, icon: L.divIcon({ className: `hub-label r-${r.branchId}`,
@@ -203,7 +205,7 @@ export default function RiskMap({ cities, regions, depots, grid, selectedId, onS
       </div>
       <div className="map-legend">
         {mode === "regions" ? (<>
-          <strong>4 regions · 18 branches</strong>
+          <strong>4 regions{depots ? ` · ${depots.length} branches` : ""}</strong>
           <div className="risk-keys">{Object.entries(REGION_COLOR).map(([k, c]) => (
             <span key={k}><i className="sq" style={{ background: c }} />{k[0].toUpperCase() + k.slice(1)}</span>))}</div>
         </>) : <strong>{mode === "minFeelsC" ? "Feels-like low tonight" : "Temperature now"}</strong>}

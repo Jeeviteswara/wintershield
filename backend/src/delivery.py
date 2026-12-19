@@ -29,7 +29,7 @@ def _tag(o, text):
     return f"[Sim] {text}" if o.get("simulated") else text
 
 
-def advance_branch(region, now=None):
+def advance_branch(region, now=None, orders=None):
     """Returns (events, counts) where counts covers simulated orders only."""
     now = now or datetime.now(timezone.utc)
     rnd = random.Random()
@@ -40,7 +40,7 @@ def advance_branch(region, now=None):
     def age(ts):
         return (now - parse_iso(ts)).total_seconds() if ts else 1e9
 
-    for o in db.query("orders", "branchId", region, index="byBranch"):
+    for o in (orders if orders is not None else db.query("orders", "branchId", region, index="byBranch")):
         st, partner = o["status"], o.get("partnerName")
         if o.get("simulated"):
             sim["orders"] += 1
@@ -88,9 +88,13 @@ ENGINE_IDS = BRANCH_IDS + [r["branchId"] for r in REGIONS]
 
 
 def advance_all(now=None):
+    """Every branch in one pass: one scan of the orders table, grouped by branch."""
     events, sim = [], {"orders": 0, "completed": 0}
+    by_branch = {}
+    for o in db.scan_all("orders"):
+        by_branch.setdefault(o["branchId"], []).append(o)
     for bid in ENGINE_IDS:
-        e, s = advance_branch(bid, now)
+        e, s = advance_branch(bid, now, by_branch.get(bid, []))
         events += e
         sim["orders"] += s["orders"]
         sim["completed"] += s["completed"]
