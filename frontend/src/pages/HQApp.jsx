@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api.js";
 import Shell from "../components/Shell.jsx";
 import Icon from "../components/icons.jsx";
@@ -7,7 +7,6 @@ import { BandPill, Empty, Flash, Panel, RiskPill, Spinner, StatCard, StatusPill,
 
 const band = (s) => (s >= 70 ? "High" : s >= 40 ? "Elevated" : "Normal");
 const WAITING = ["PENDING", "PARTIAL", "ALLOCATED"];
-const REGION_IDS = ["north", "east", "west", "south"];
 
 // Server clock (timestamps come from Lambda), corrected for any difference with this browser's clock.
 let clockOffset = 0;
@@ -21,10 +20,12 @@ const STAGES = [["ASSIGNED", "Assigned"], ["ON_THE_WAY", "On the way"], ["DELIVE
 const isWaiting = (o) => WAITING.includes(o.status);
 const scoreOf = (o) => Math.round(isWaiting(o) ? o.score ?? 0 : o.scoreAtDispatch ?? o.score ?? o.scoreAtIntake ?? 0);
 const itemsText = (o, key = "qty") => o.lines.map((l) => `${l[key] ?? l.qty} × ${l.label}`).join(", ");
+const place = (o) => o.localityName || o.cityName;
 const Sim = ({ on }) => (on ? <span className="pill sim sm">SIM</span> : null);
 
 export default function HQApp({ user, onSignOut }) {
   const [page, setPage] = useState("overview");
+  const [picked, setPicked] = useState({}); // region id -> chosen branch id
   const [data, setData] = useState(null);
   const [msg, setMsg] = useState(null);
   const [running, setRunning] = useState(false);
@@ -41,7 +42,8 @@ export default function HQApp({ user, onSignOut }) {
     } catch (e) { setMsg({ type: "bad", text: e.message }); }
   }, []);
   useEffect(() => { load(); }, [load]);
-  const realMoving = data?.regions.some((r) => r.ongoing.some((o) => !o.simulated && o.status !== "DELIVERED"));
+  const snaps = useMemo(() => (data ? data.regions.flatMap((r) => r.branches) : []), [data]);
+  const realMoving = snaps.some((b) => b.ongoing.some((o) => !o.simulated && o.status !== "DELIVERED"));
   useInterval(() => { if (!running) load(); }, realMoving ? 4000 : 10000);
 
   // While the simulation runs, move it forward every 2 s using the real backend delivery engine.
@@ -80,25 +82,27 @@ export default function HQApp({ user, onSignOut }) {
 
   if (!data) return msg ? <LoadFailed msg={msg} onRetry={() => { setMsg(null); load(); }} onSignOut={onSignOut} /> : <div className="center"><Spinner /></div>;
   const regions = data.regions;
-  const byId = Object.fromEntries(regions.map((r) => [r.branch.branchId, r]));
+  const byId = Object.fromEntries(regions.map((r) => [r.region.regionId, r]));
   const total = (k) => regions.reduce((s, r) => s + (r.summary[k] || 0), 0);
   const sim = data.simulation;
+  const branches = snaps.map((b) => b.branch);
+  const openBranch = (regionId, branchId) => { setPicked((p) => ({ ...p, [regionId]: branchId })); setPage(regionId); };
   const nav = [
     { id: "overview", label: "All regions", icon: "grid" },
-    ...REGION_IDS.map((id) => ({ id, label: `${byId[id]?.branch.name || id} region`, icon: "pin", badge: byId[id]?.summary.active || null })),
+    ...regions.map((r) => ({ id: r.region.regionId, label: `${r.region.name} region`, icon: "pin", badge: r.summary.active || null })),
     { id: "partners", label: "Delivery partners", icon: "truck" },
     { id: "history", label: "Completed orders", icon: "history" },
     { id: "activity", label: "Activity by region", icon: "pulse" },
   ];
   const region = byId[page];
   const titles = {
-    overview: ["WinterShield India", "4 regions · orders are ranked and delivered only inside their own region · dispatch is automatic"],
-    partners: ["Delivery partners", "Fixed partners in each region. The system gives each free partner the highest-priority order."],
+    overview: ["WinterShield India", `4 regions · ${branches.filter((b) => b.cityId).length} branches · each order goes to the customer's nearest branch`],
+    partners: ["Delivery partners", "3 fixed partners per branch. The system gives each free partner the highest-priority order in its branch."],
     history: ["Completed orders", "Every confirmed and cancelled order, kept permanently."],
     activity: ["Activity by region", "Everything the system and customers did, newest first."],
   };
   const [title, subtitle] = region
-    ? [`${region.branch.name} region`, `${region.branch.hub} hub · active orders ranked by priority score`]
+    ? [`${region.region.name} region`, `${region.branches.length} branches · pick a branch to see its own queue, partners and stock`]
     : titles[page];
 
   const simPanel = (
@@ -109,10 +113,11 @@ export default function HQApp({ user, onSignOut }) {
           <Icon name="play" size={16} />{sim.orders ? "Run again" : "Start simulation"}</button>
         <button className="btn ghost danger" disabled={running || (!sim.orders && !sim.partners)} onClick={clear}>Clear</button>
       </div>}>
-      <p className="muted">5 simulated customers in each region place orders (20 in total) and 3 simulated partners per region
-        deliver them. The real backend scores every order, reserves stock, gives each free partner the highest-priority order in
-        its region and moves deliveries along. Simulated customers confirm receipt automatically. Everything simulated is
-        marked <span className="pill sim sm">SIM</span> and Clear removes only that.</p>
+      <p className="muted">5 simulated customers in each region place orders (20 in total). Each order goes to the branch nearest
+        its city, and every branch that receives orders gets 3 simulated partners. The real backend scores every order, reserves
+        the branch's stock, gives each free partner the highest-priority order in its branch and moves deliveries along.
+        Simulated customers confirm receipt automatically. Everything simulated is marked <span className="pill sim sm">SIM</span> and
+        Clear removes only that.</p>
       <div className="stage-legend">
         <span className="pill amber">Waiting in queue</span><Icon name="chevron" size={14} />
         {STAGES.map(([k, l], i) => <React.Fragment key={k}><span className="pill violet">{l}</span>{i < 3 && <Icon name="chevron" size={14} />}</React.Fragment>)}
@@ -126,7 +131,7 @@ export default function HQApp({ user, onSignOut }) {
       )}
       {result && (
         <div className="flash good">Simulation complete: all {result.orders} orders delivered and confirmed in {result.seconds} seconds.
-          Each partner moved straight on to the next highest-priority order in its region.</div>
+          Each partner moved straight on to the next highest-priority order in its branch.</div>
       )}
     </Panel>
   );
@@ -150,74 +155,54 @@ export default function HQApp({ user, onSignOut }) {
           </div>
           {simPanel}
           <div className="stack">
-            {regions.map((r) => <RegionBoard key={r.branch.branchId} region={r} onOpen={() => setPage(r.branch.branchId)} />)}
+            {regions.map((r) => <RegionBoard key={r.region.regionId} region={r} onOpen={(bid) => openBranch(r.region.regionId, bid)} />)}
           </div>
           <div className="grid hq-top">
-            <Panel title="India: regions and cold risk" icon="pin" className="span-2">
-              <RiskMap cities={data.cities} regions={regions.map((r) => r.branch)} grid={data.map} defaultMode="regions" height={460} />
+            <Panel title="India: regions, branches and cold risk" icon="pin" className="span-2">
+              <RiskMap cities={data.cities} depots={branches.filter((b) => b.cityId)} grid={data.map} defaultMode="regions" height={460} />
             </Panel>
             <Panel title="Live activity" icon="spark">
-              <Feed items={data.feed.slice(0, 30)} showRegion />
+              <Feed items={data.feed.slice(0, 30)} showWhere />
             </Panel>
           </div>
         </div>
       )}
 
-      {region && (
-        <div className="stack">
-          <div className="stats six">
-            <StatCard icon="list" tone="blue" label="Active orders" value={region.summary.active} />
-            <StatCard icon="alert" tone="red" label="High priority" value={region.summary.highPriority} />
-            <StatCard icon="clock" tone="amber" label="Waiting" value={region.summary.waiting} />
-            <StatCard icon="truck" tone="violet" label="Being delivered" value={region.summary.delivering} />
-            <StatCard icon="check" tone="green" label="Completed" value={region.summary.completedTotal} />
-            <StatCard icon="users" tone="blue" label="Partners available" value={`${region.summary.partnersFree}/${region.summary.partnersTotal}`} />
-          </div>
-          <RegionBoard region={region} detailed />
-          <div className="grid hq-top">
-            <Panel title="Stock at the hub" icon="box">
-              <table className="table compact">
-                <thead><tr><th>Item</th><th>Available</th><th>Reserved</th><th>Delivered</th></tr></thead>
-                <tbody>{region.inventory.map((i) => (
-                  <tr key={i.itemType}><td>{i.label}</td><td><b>{i.availableQty}</b></td><td>{i.reservedQty || 0}</td><td>{i.deliveredQty || 0}</td></tr>
-                ))}</tbody>
-              </table>
-            </Panel>
-            <Panel title={`${region.branch.name} activity`} icon="pulse" className="span-2">
-              <Feed items={region.activity} />
-            </Panel>
-          </div>
-        </div>
-      )}
+      {region && <RegionPage region={region} branchId={picked[region.region.regionId]} map={data}
+        onPick={(bid) => setPicked((p) => ({ ...p, [region.region.regionId]: bid }))} />}
 
       {page === "partners" && <PartnersPage regions={regions} />}
       {page === "history" && <HistoryPage regions={regions} />}
 
       {page === "activity" && (
         <div className="grid regions-grid">
-          {regions.map((r) => (
-            <Panel key={r.branch.branchId} title={`${r.branch.name} region`} icon="pulse"
-              action={<span className="muted small">{r.activity.length} latest</span>}>
-              <RegionDot id={r.branch.branchId} />
-              <Feed items={r.activity} color={REGION_INK[r.branch.branchId]} />
-            </Panel>
-          ))}
+          {regions.map((r) => {
+            const items = r.branches.flatMap((b) => b.activity.map((a) => ({ ...a, branchLabel: b.branch.label })))
+              .sort((a, z) => (a.sk < z.sk ? 1 : -1)).slice(0, 40);
+            return (
+              <Panel key={r.region.regionId} title={`${r.region.name} region`} icon="pulse"
+                action={<span className="muted small">{items.length} latest</span>}>
+                <RegionDot id={r.region.regionId} />
+                <Feed items={items} color={REGION_INK[r.region.regionId]} showWhere />
+              </Panel>
+            );
+          })}
         </div>
       )}
     </Shell>
   );
 }
 
-function Feed({ items, showRegion, color }) {
+function Feed({ items, showWhere, color }) {
   if (!items.length) return <Empty icon="spark">No activity yet. Start the simulation or wait for a customer order.</Empty>;
   return (
     <ul className="activity">{items.map((a) => {
       const simulated = String(a.details).startsWith("[Sim] ");
       return (
         <li key={`${a.branchId}-${a.sk}`}>
-          <span className="act-icon" style={{ color: color || REGION_INK[a.branchId] }}><Icon name="pulse" size={14} /></span>
+          <span className="act-icon" style={{ color: color || REGION_INK[String(a.branchId).split("-")[0]] }}><Icon name="pulse" size={14} /></span>
           <div><span>{simulated && <span className="pill sim sm">SIM</span>}{simulated ? a.details.slice(6) : a.details}</span>
-            <small>{showRegion && a.region ? `${a.region} · ` : ""}{timeAgo(a.timestamp)}</small></div>
+            <small>{showWhere && a.branchLabel ? `${a.branchLabel} · ` : ""}{timeAgo(a.timestamp)}</small></div>
         </li>
       );
     })}</ul>
@@ -228,20 +213,40 @@ function RegionDot({ id }) {
   return <span className="region-bar" style={{ background: REGION_INK[id] }} />;
 }
 
-function RegionBoard({ region, onOpen, detailed }) {
-  const now = useServerNow();
-  const b = region.branch;
-  const open = [...region.waiting, ...region.ongoing].sort((a, z) => scoreOf(z) - scoreOf(a));
-  const nextUp = region.waiting[0]; // backend already sorts the queue by priority
-  const byId = Object.fromEntries(open.map((o) => [o.orderId, o]));
+function BranchTable({ region, onOpen, selected }) {
+  return (
+    <table className="table compact branch-table">
+      <thead><tr><th>Branch</th><th>Active</th><th>Waiting</th><th>Being delivered</th><th>Awaiting confirmation</th><th>Completed</th><th>Partners free</th><th>Stock left</th><th /></tr></thead>
+      <tbody>{region.branches.map((b) => (
+        <tr key={b.branch.branchId} className={`clickable ${selected === b.branch.branchId ? "picked" : ""}`} onClick={() => onOpen(b.branch.branchId)}>
+          <td className="nowrap"><strong>{b.branch.label}</strong>{b.branch.cityId && <div className="muted small">{b.branch.state}</div>}</td>
+          <td><b>{b.summary.active}</b></td><td>{b.summary.waiting}</td><td>{b.summary.delivering}</td>
+          <td>{b.summary.awaitingConfirmation}</td><td>{b.summary.completedTotal}</td>
+          <td>{b.summary.partnersFree}/{b.summary.partnersTotal}</td><td>{b.summary.stockAvailable}</td>
+          <td><span className="link">Open<Icon name="chevron" size={13} /></span></td>
+        </tr>
+      ))}</tbody>
+    </table>
+  );
+}
 
+// One region on the overview: its branches, then a combined priority stack and the partners now out on deliveries.
+function RegionBoard({ region, onOpen }) {
+  const now = useServerNow();
+  const r = region.region;
+  const open = region.branches.flatMap((b) => [...b.waiting, ...b.ongoing].map((o) => ({ ...o, _branch: b.branch.label })))
+    .sort((a, z) => scoreOf(z) - scoreOf(a));
+  const nextIds = new Set(region.branches.map((b) => b.waiting[0]?.orderId).filter(Boolean));
+  const orders = Object.fromEntries(open.map((o) => [o.orderId, o]));
+  const out = region.branches.flatMap((b) => b.partners.filter((p) => p.activeOrderId && orders[p.activeOrderId])
+    .map((p) => ({ p, branch: b.branch.label })));
   return (
     <Panel className="region-card board">
-      <RegionDot id={b.branchId} />
+      <RegionDot id={r.regionId} />
       <header className="region-head">
         <div>
-          <h2 style={{ color: REGION_INK[b.branchId] }}>{b.name} region</h2>
-          <small className="muted">{b.hub} hub{b.weather ? ` · ${Math.round(b.weather.tempC)}°C now, ${Math.round(b.weather.minFeelsC)}°C tonight` : ""}</small>
+          <h2 style={{ color: REGION_INK[r.regionId] }}>{r.name} region</h2>
+          <small className="muted">{region.branches.filter((b) => b.branch.cityId).length} branches · click a branch to see its own queue</small>
         </div>
         <div className="region-stats">
           <span><b>{region.summary.waiting}</b> waiting</span>
@@ -249,47 +254,209 @@ function RegionBoard({ region, onOpen, detailed }) {
           {region.summary.awaitingConfirmation > 0 && <span><b>{region.summary.awaitingConfirmation}</b> awaiting confirmation</span>}
           <span><b>{region.summary.completedTotal}</b> completed</span>
           <span><b>{region.summary.partnersFree}/{region.summary.partnersTotal}</b> partners free</span>
-          <RiskPill risk={b.risk} small />
-          {onOpen && <button className="btn ghost sm" onClick={onOpen}>Open region<Icon name="chevron" size={14} /></button>}
         </div>
       </header>
-
-      <div className="board-grid">
-        <div>
-          <h3 className="board-title">Priority stack <small className="muted">active orders, highest score first</small></h3>
-          {!open.length ? <Empty icon="list">No active orders in this region.</Empty> : (
-            <table className="table compact stack-table">
-              <thead><tr><th>Rank</th><th>Customer</th><th>City</th><th>Items</th>{detailed && <th>People</th>}<th>Urgency</th><th>Score</th><th>Status</th><th>Partner</th></tr></thead>
-              <tbody>
-                {open.map((o, i) => (
-                  <tr key={o.orderId} className={`${o === nextUp ? "next-up" : ""} row-${band(scoreOf(o)).toLowerCase()}`}>
-                    <td className="rank">{i + 1}</td>
-                    <td className="nowrap"><strong>{o.customerName}</strong><Sim on={o.simulated} />
-                      <div className="mono muted">{o.orderId}</div></td>
-                    <td>{o.cityName}</td>
-                    <td className="items">{o.lines.map((l) => <div key={l.itemType}>{l.qty} × {l.label}</div>)}</td>
-                    {detailed && <td>{o.people}</td>}
-                    <td><span className={`pill sm ${URG[o.urgency]?.[1] || "gray"}`}>{URG[o.urgency]?.[0] || o.urgency}</span></td>
-                    <td><ScoreCell value={scoreOf(o)} band={isWaiting(o) ? o.effectiveBand : band(scoreOf(o))} /></td>
-                    <td><StatusPill status={o.status} />{o === nextUp && <div className="next-tag">Next to dispatch</div>}</td>
-                    <td className="nowrap">{o.partnerName || <span className="muted">In queue</span>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+      <BranchTable region={region} onOpen={onOpen} />
+      {open.length > 0 && (
+        <div className="board-grid">
+          <div>
+            <h3 className="board-title">Priority stacks <small className="muted">all branches, highest score first; each branch serves its own queue</small></h3>
+            <StackTable orders={open} nextIds={nextIds} showBranch />
+          </div>
+          <div>
+            <h3 className="board-title">Active deliveries <small className="muted">{out.length} partner{out.length === 1 ? "" : "s"} out now</small></h3>
+            {!out.length ? <Empty icon="truck">No partner is out right now.</Empty> : (
+              <ul className="lanes">{out.map(({ p, branch }) => <PartnerLane key={p.partnerId} p={p} order={orders[p.activeOrderId]} now={now} branch={branch} />)}</ul>
+            )}
+          </div>
         </div>
+      )}
+    </Panel>
+  );
+}
 
-        <div>
-          <h3 className="board-title">Active deliveries <small className="muted">partners auto-assigned by priority</small></h3>
-          {!region.partners.length ? <Empty icon="users">No delivery partners in this region.</Empty> : (
-            <ul className="lanes">
-              {region.partners.map((p) => <PartnerLane key={p.partnerId} p={p} order={byId[p.activeOrderId]} now={now}
-                waiting={region.waiting.some((o) => !!o.simulated === !!p.simulated)} />)}
-            </ul>
-          )}
+function StackTable({ orders, nextIds, showBranch, detailed }) {
+  return (
+    <table className="table compact stack-table">
+      <thead><tr><th>Rank</th><th>Customer</th><th>Area</th>{showBranch && <th>Branch</th>}<th>Items</th>{detailed && <th>People</th>}<th>Urgency</th><th>Score</th><th>Status</th><th>Partner</th></tr></thead>
+      <tbody>
+        {orders.map((o, i) => (
+          <tr key={o.orderId} className={`${nextIds.has(o.orderId) ? "next-up" : ""} row-${band(scoreOf(o)).toLowerCase()}`}>
+            <td className="rank">{i + 1}</td>
+            <td className="nowrap"><strong>{o.customerName}</strong><Sim on={o.simulated} />
+              <div className="mono muted">{o.orderId}</div></td>
+            <td>{place(o)}{o.localityName && <div className="muted small">{o.localityTown || o.cityName}</div>}</td>
+            {showBranch && <td className="nowrap">{o._branch}</td>}
+            <td className="items">{o.lines.map((l) => <div key={l.itemType}>{l.qty} × {l.label}</div>)}</td>
+            {detailed && <td>{o.people}</td>}
+            <td><span className={`pill sm ${URG[o.urgency]?.[1] || "gray"}`}>{URG[o.urgency]?.[0] || o.urgency}</span></td>
+            <td><ScoreCell value={scoreOf(o)} band={isWaiting(o) ? o.effectiveBand : band(scoreOf(o))} /></td>
+            <td><StatusPill status={o.status} />{nextIds.has(o.orderId) && <div className="next-tag">Next to dispatch</div>}</td>
+            <td className="nowrap">{o.partnerName || <span className="muted">In queue</span>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// A region page: pick one of its branches from the dropdown and see that branch's own queue, partners and stock.
+function RegionPage({ region, branchId, onPick, map }) {
+  const now = useServerNow();
+  const busiest = [...region.branches].sort((a, z) => z.summary.active - a.summary.active)[0];
+  const snap = region.branches.find((b) => b.branch.branchId === branchId) || busiest;
+  const b = snap.branch;
+  const open = [...snap.waiting, ...snap.ongoing].sort((a, z) => scoreOf(z) - scoreOf(a));
+  const nextIds = new Set(snap.waiting[0] ? [snap.waiting[0].orderId] : []);
+  const orders = Object.fromEntries(open.map((o) => [o.orderId, o]));
+  const waitingFor = (p) => snap.waiting.some((o) => !!o.simulated === !!p.simulated);
+  return (
+    <div className="stack">
+      <Panel className="branch-picker">
+        <div className="row">
+          <label className="field branch-select">Branch
+            <select value={b.branchId} onChange={(e) => onPick(e.target.value)}>
+              {region.branches.map((x) => (
+                <option key={x.branch.branchId} value={x.branch.branchId}>
+                  {x.branch.label} · {x.summary.active} active · {x.summary.partnersFree}/{x.summary.partnersTotal} partners free
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="branch-meta">
+            <strong>{b.label}</strong>
+            <span className="muted small">{b.state ? `${b.state} · ` : ""}{b.weather ? `${Math.round(b.weather.tempC)}°C now, ${Math.round(b.weather.minFeelsC)}°C tonight` : "weather unavailable"}</span>
+          </div>
+          <RiskPill risk={b.risk} small />
         </div>
+      </Panel>
+      <div className="stats six">
+        <StatCard icon="list" tone="blue" label="Active orders" value={snap.summary.active} />
+        <StatCard icon="alert" tone="red" label="High priority" value={snap.summary.highPriority} />
+        <StatCard icon="clock" tone="amber" label="Waiting" value={snap.summary.waiting} />
+        <StatCard icon="truck" tone="violet" label="Being delivered" value={snap.summary.delivering} />
+        <StatCard icon="check" tone="green" label="Completed" value={snap.summary.completedTotal} />
+        <StatCard icon="users" tone="blue" label="Partners available" value={`${snap.summary.partnersFree}/${snap.summary.partnersTotal}`} />
       </div>
+      <Panel className="region-card board">
+        <RegionDot id={region.region.regionId} />
+        <div className="board-grid">
+          <div>
+            <h3 className="board-title">{b.label} queue <small className="muted">active orders, highest score first</small></h3>
+            {!open.length ? <Empty icon="list">No active orders at this branch.</Empty> : <StackTable orders={open} nextIds={nextIds} detailed />}
+          </div>
+          <div>
+            <h3 className="board-title">{b.label} partners <small className="muted">auto-assigned by priority</small></h3>
+            {!snap.partners.length ? <Empty icon="users">No delivery partners at this branch.</Empty> : (
+              <ul className="lanes">{snap.partners.map((p) => <PartnerLane key={p.partnerId} p={p} order={orders[p.activeOrderId]} now={now} waiting={waitingFor(p)} />)}</ul>
+            )}
+          </div>
+        </div>
+      </Panel>
+      <div className="grid hq-top">
+        <Panel title={`${b.label} stock`} icon="box">
+          <table className="table compact">
+            <thead><tr><th>Item</th><th>Available</th><th>Reserved</th><th>Delivered</th></tr></thead>
+            <tbody>{snap.inventory.map((i) => (
+              <tr key={i.itemType}><td>{i.label}</td><td><b>{i.availableQty}</b></td><td>{i.reservedQty || 0}</td><td>{i.deliveredQty || 0}</td></tr>
+            ))}</tbody>
+          </table>
+        </Panel>
+        <Panel title={`${b.label} activity`} icon="pulse" className="span-2">
+          <Feed items={snap.activity} />
+        </Panel>
+      </div>
+      <Panel title={`${region.region.name} region: all branches`} icon="grid">
+        <BranchTable region={region} onOpen={onPick} selected={b.branchId} />
+      </Panel>
+      <Panel title={`${region.region.name} region map`} icon="pin">
+        <RiskMap cities={map.cities} depots={region.branches.map((x) => x.branch).filter((x) => x.cityId)} grid={map.map}
+          focusRegion={region.region.regionId} defaultMode="regions" height={420} />
+      </Panel>
+    </div>
+  );
+}
+
+function PartnersPage({ regions }) {
+  return (
+    <div className="grid regions-grid">
+      {regions.map((r) => (
+        <Panel key={r.region.regionId} title={`${r.region.name} region`} icon="truck"
+          action={<span className="muted small">{r.summary.partnersFree} of {r.summary.partnersTotal} free</span>}>
+          <RegionDot id={r.region.regionId} />
+          <table className="table compact">
+            <thead><tr><th>Partner</th><th>Branch</th><th>Status</th><th>Current delivery</th><th>Done</th></tr></thead>
+            <tbody>{r.branches.flatMap((b) => {
+              const orders = Object.fromEntries(b.ongoing.map((o) => [o.orderId, o]));
+              return b.partners.map((p) => {
+                const o = orders[p.activeOrderId];
+                return (
+                  <tr key={p.partnerId}>
+                    <td className="nowrap"><strong>{p.name}</strong><Sim on={p.simulated} /></td>
+                    <td className="nowrap">{b.branch.label}</td>
+                    <td>{o ? <StatusPill status={o.status} /> : <span className="pill green sm">Free</span>}</td>
+                    <td>{o ? <>{o.customerName} · {place(o)}<div className="muted small">{itemsText(o, "allocated")}</div></> : <span className="muted">—</span>}</td>
+                    <td>{p.deliveries || 0}</td>
+                  </tr>
+                );
+              });
+            })}</tbody>
+          </table>
+        </Panel>
+      ))}
+    </div>
+  );
+}
+
+function HistoryPage({ regions }) {
+  const [region, setRegion] = useState("");
+  const [branch, setBranch] = useState("");
+  const [showSim, setShowSim] = useState(true);
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState("");
+  const load = useCallback(async () => {
+    try { setRows((await api.hqHistory(region, branch)).orders); setErr(""); } catch (e) { setErr(e.message); }
+  }, [region, branch]);
+  useEffect(() => { setRows(null); load(); }, [load]);
+  useInterval(load, 15000);
+  const list = (rows || []).filter((o) => showSim || !o.simulated);
+  const branchOptions = regions.filter((r) => !region || r.region.regionId === region).flatMap((r) => r.branches.map((b) => b.branch));
+
+  return (
+    <Panel title="Order history" icon="history" action={
+      <div className="row">
+        <select value={region} onChange={(e) => { setRegion(e.target.value); setBranch(""); }} aria-label="Region">
+          <option value="">All regions</option>
+          {regions.map((r) => <option key={r.region.regionId} value={r.region.regionId}>{r.region.name}</option>)}
+        </select>
+        <select value={branch} onChange={(e) => setBranch(e.target.value)} aria-label="Branch">
+          <option value="">All branches</option>
+          {branchOptions.map((b) => <option key={b.branchId} value={b.branchId}>{b.label}</option>)}
+        </select>
+        <label className="check inline"><input type="checkbox" checked={showSim} onChange={(e) => setShowSim(e.target.checked)} />Show simulated</label>
+      </div>}>
+      {err && <div className="flash bad">{err}</div>}
+      {!rows ? <Spinner /> : !list.length ? <Empty icon="history">No completed orders yet.</Empty> : (
+        <table className="table compact">
+          <thead><tr><th>Confirmed</th><th>Order</th><th>Customer</th><th>Area · city</th><th>Branch</th><th>Products delivered</th><th>Score</th><th>Partner</th><th>Status</th></tr></thead>
+          <tbody>{list.map((o) => {
+            const s = Math.round(o.scoreAtDispatch ?? o.scoreAtIntake ?? 0);
+            return (
+              <tr key={o.orderId}>
+                <td className="nowrap">{clock(o.acknowledgedAt || o.updatedAt)}<div className="muted small">placed {clock(o.createdAt)}</div></td>
+                <td className="mono">{o.orderId}<Sim on={o.simulated} /></td>
+                <td>{o.customerName}</td>
+                <td>{place(o)}<div className="muted small">{o.localityName ? `${o.localityTown || o.cityName} · ` : ""}{o.region}</div></td>
+                <td className="nowrap">{o.branchLabel}</td>
+                <td className="items">{o.lines.map((l) => <div key={l.itemType}>{l.delivered || 0} of {l.qty} × {l.label}</div>)}</td>
+                <td><BandPill band={band(s)} score={s} /></td>
+                <td>{o.partnerName || "—"}</td>
+                <td><StatusPill status={o.status} /></td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      )}
     </Panel>
   );
 }
@@ -304,15 +471,15 @@ function ScoreCell({ value, band: b }) {
   );
 }
 
-function PartnerLane({ p, order, now, waiting }) {
+function PartnerLane({ p, order, now, waiting, branch }) {
   let stage = null, pct = 0, label = "";
   if (order?.status === "ASSIGNED") {
     const el = (now - new Date(order.assignedAt || order.updatedAt).getTime()) / 1000;
-    stage = 0; pct = Math.min(100, (el / 1.5) * 100); label = "Loading items at the hub";
+    stage = 0; pct = Math.min(100, (el / 1.5) * 100); label = "Loading items at the branch";
   } else if (order?.status === "ON_THE_WAY") {
     const el = (now - new Date(order.departedAt).getTime()) / 1000, eta = order.etaSeconds || 12;
     stage = 1; pct = Math.min(100, (el / eta) * 100);
-    label = el >= eta ? "Arriving…" : `${duration(eta - el)} to ${order.cityName}${order.distanceKm && !order.simulated ? ` (${order.distanceKm} km)` : ""}`;
+    label = el >= eta ? "Arriving…" : `${duration(eta - el)} to ${(order.localityName || order.cityName)}${order.distanceKm && !order.simulated ? ` (${order.distanceKm} km)` : ""}`;
   }
   const done = p.deliveries || 0;
   const state = order ? (order.status === "ASSIGNED" ? "Assigned" : "On the way")
@@ -322,12 +489,12 @@ function PartnerLane({ p, order, now, waiting }) {
       <div className="lane-head">
         <span className="avatar sm">{p.name[0]}</span>
         <div><strong>{p.name}</strong><Sim on={p.simulated} />
-          <small className="muted">{done} deliver{done === 1 ? "y" : "ies"} done</small></div>
+          <small className="muted">{branch ? `${branch} · ` : ""}{done} deliver{done === 1 ? "y" : "ies"} done</small></div>
         <span className={`pill sm ${order ? "violet" : p.availability === "available" ? "green" : "gray"}`}>{state}</span>
       </div>
       {order ? (
         <>
-          <div className="lane-dest"><Icon name="pin" size={14} />{order.customerName} · {order.cityName}
+          <div className="lane-dest"><Icon name="pin" size={14} />{order.customerName} · {(order.localityName || order.cityName)}
             <span className="mono muted"> {order.orderId}</span></div>
           <div className="lane-items muted small">{itemsText(order, "allocated")} · score {scoreOf(order)}/100</div>
           <div className="lane-steps">
@@ -349,78 +516,3 @@ function PartnerLane({ p, order, now, waiting }) {
   );
 }
 
-function PartnersPage({ regions }) {
-  return (
-    <div className="grid regions-grid">
-      {regions.map((r) => {
-        const orders = Object.fromEntries(r.ongoing.map((o) => [o.orderId, o]));
-        return (
-          <Panel key={r.branch.branchId} title={`${r.branch.name} region`} icon="truck"
-            action={<span className="muted small">{r.summary.partnersFree} of {r.summary.partnersTotal} free</span>}>
-            <RegionDot id={r.branch.branchId} />
-            <table className="table compact">
-              <thead><tr><th>Partner</th><th>Status</th><th>Current delivery</th><th>Done</th></tr></thead>
-              <tbody>{r.partners.map((p) => {
-                const o = orders[p.activeOrderId];
-                return (
-                  <tr key={p.partnerId}>
-                    <td className="nowrap"><strong>{p.name}</strong><Sim on={p.simulated} /></td>
-                    <td>{o ? <StatusPill status={o.status} /> : <span className="pill green sm">Free</span>}</td>
-                    <td>{o ? <>{o.customerName} · {o.cityName}<div className="muted small">{itemsText(o, "allocated")}</div></> : <span className="muted">—</span>}</td>
-                    <td>{p.deliveries || 0}</td>
-                  </tr>
-                );
-              })}</tbody>
-            </table>
-          </Panel>
-        );
-      })}
-    </div>
-  );
-}
-
-function HistoryPage({ regions }) {
-  const [region, setRegion] = useState("");
-  const [showSim, setShowSim] = useState(true);
-  const [rows, setRows] = useState(null);
-  const [err, setErr] = useState("");
-  const load = useCallback(async () => {
-    try { setRows((await api.hqHistory(region)).orders); setErr(""); } catch (e) { setErr(e.message); }
-  }, [region]);
-  useEffect(() => { setRows(null); load(); }, [load]);
-  useInterval(load, 15000);
-  const list = (rows || []).filter((o) => showSim || !o.simulated);
-
-  return (
-    <Panel title="Order history" icon="history" action={
-      <div className="row">
-        <select value={region} onChange={(e) => setRegion(e.target.value)} aria-label="Region">
-          <option value="">All regions</option>
-          {regions.map((r) => <option key={r.branch.branchId} value={r.branch.branchId}>{r.branch.name}</option>)}
-        </select>
-        <label className="check inline"><input type="checkbox" checked={showSim} onChange={(e) => setShowSim(e.target.checked)} />Show simulated</label>
-      </div>}>
-      {err && <div className="flash bad">{err}</div>}
-      {!rows ? <Spinner /> : !list.length ? <Empty icon="history">No completed orders yet.</Empty> : (
-        <table className="table compact">
-          <thead><tr><th>Confirmed</th><th>Order</th><th>Customer</th><th>City · region</th><th>Products delivered</th><th>Score</th><th>Partner</th><th>Status</th></tr></thead>
-          <tbody>{list.map((o) => {
-            const s = Math.round(o.scoreAtDispatch ?? o.scoreAtIntake ?? 0);
-            return (
-              <tr key={o.orderId}>
-                <td className="nowrap">{clock(o.acknowledgedAt || o.updatedAt)}<div className="muted small">placed {clock(o.createdAt)}</div></td>
-                <td className="mono">{o.orderId}<Sim on={o.simulated} /></td>
-                <td>{o.customerName}</td>
-                <td>{o.cityName}<div className="muted small">{o.region}</div></td>
-                <td className="items">{o.lines.map((l) => <div key={l.itemType}>{l.delivered || 0} of {l.qty} × {l.label}</div>)}</td>
-                <td><BandPill band={band(s)} score={s} /></td>
-                <td>{o.partnerName || "—"}</td>
-                <td><StatusPill status={o.status} /></td>
-              </tr>
-            );
-          })}</tbody>
-        </table>
-      )}
-    </Panel>
-  );
-}

@@ -2,16 +2,16 @@
 
 ## Who it's for
 - **People who need winter help**: families without heating, people sleeping outdoors, night shelters, community schools, and the volunteers who ask on their behalf.
-- **A relief organisation** with four regional hubs (Delhi, Kolkata, Mumbai, Bengaluru) that hand out blankets, warm clothes, food packs and first-aid kits, and the **main admin** who runs it.
+- **A relief organisation** with 18 branches across 4 regions (North, East, West, South) that hand out blankets, warm clothes, food packs and first-aid kits, and the **main admin** who runs it.
 
 ## Why they'd use it this season
-December and January bring cold waves across North India. Shimla and Srinagar drop below freezing, and Delhi, Amritsar and Lucknow can feel close to 3–5 °C at night. Demand spikes in many cities at once, but each hub has limited stock and a few delivery partners. Requests usually arrive through calls and WhatsApp, so the most urgent ones get lost, stock is promised twice, and nobody knows whether help actually arrived.
+December and January bring cold waves across North India. Shimla and Srinagar drop below freezing, and Delhi, Amritsar and Lucknow can feel close to 3–5 °C at night. Demand spikes in many cities at once, but each branch has limited stock and a few delivery partners. Requests usually arrive through calls and WhatsApp, so the most urgent ones get lost, stock is promised twice, and nobody knows whether help actually arrived.
 
 **With WinterShield:**
-- **A customer** orders in under a minute: city (or their location), name, items, number of people, how soon they need it, and a landmark. They see their priority score and follow live progress (*placed → reserved → partner assigned → on the way → delivered*) with a countdown, then tap **I Received My Order**. The order moves to their history with the confirmation time.
-- **The system** ranks each region's orders by a score anyone can read (urgency 40 %, tonight's cold 25 %, waiting time 20 %, unmet share 15 %), reserves stock in that order, and gives each free delivery partner the highest-priority order in its own region. A North order never goes to a partner from another region.
-- **The main admin** sees all of India: total active, high-priority, waiting, being delivered, completed and available partners; one page per region with its priority stack, partners and live deliveries; a permanent completed-orders history; and an activity log per region.
-- **Judges** can press **Start simulation** to watch 20 simulated orders across the 4 regions get scored, ranked, assigned and delivered by 12 simulated partners in under a minute, using the same backend logic as real orders. **Clear** removes only the simulated data.
+- **A customer** orders in under a minute: city (or their location, down to their area such as Kolathur in Chennai), name, items, number of people, how soon they need it, and a landmark. They see their priority score and follow live progress (*placed → reserved → partner assigned → on the way → delivered*) with a countdown, then tap **I Received My Order**. The order moves to their history with the confirmation time.
+- **The system** sends each order to the branch nearest the customer, ranks every branch's queue by a score anyone can read (urgency 40 %, tonight's cold 25 %, waiting time 20 %, unmet share 15 %), reserves that branch's stock in that order, and gives each free partner the highest-priority order in its own branch. Trips are short because the nearest branch serves each area.
+- **The main admin** sees all of India: total active, high-priority, waiting, being delivered, completed and available partners; one page per region with a dropdown of its branches, each with its own queue, partners, live deliveries and stock; a permanent completed-orders history; and an activity log per region.
+- **Judges** can press **Start simulation** to watch 20 simulated orders across the 4 regions go to their nearest branches and get scored, ranked, assigned and delivered by simulated partners in under a minute, using the same backend logic as real orders. **Clear** removes only the simulated data.
 
 ## Where AWS fits
 - **Cognito**: customer sign-up and verification; the main admin is invited by email. Only two account types.

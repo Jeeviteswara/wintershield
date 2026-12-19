@@ -86,7 +86,7 @@ export default function AuthPage({ network, onSignedIn }) {
       <header className="gold-hero">
         <p className="eyebrow rise">Winter relief network · India</p>
         <h1 className="rise d1">Warmth, food and first aid, delivered where it's <span className="gold-word">coldest</span>.</h1>
-        <p className="subtitle rise d2">Request winter relief from your region's WinterShield branch: North, East, West or South. Requests are
+        <p className="subtitle rise d2">Request winter relief from the WinterShield branch nearest to you, in one of 4 regions: North, East, West or South. Requests are
           prioritised by need and tonight's live temperature, then delivered by local partners.</p>
         <div className="hero-actions rise d3">
           <button type="button" className="btn" onClick={() => go("signin")}>Sign in</button>
@@ -97,7 +97,7 @@ export default function AuthPage({ network, onSignedIn }) {
     <div className="auth">
       <section className="auth-hero" ref={mapRef}>
         <h2 className="section-title">Tonight's cold</h2>
-        <RiskMap cities={cities} regions={network?.regions} grid={network?.map} height={420} />
+        <RiskMap cities={cities} regions={network?.regions} depots={network?.branches} grid={network?.map} height={420} />
         <div className="hero-cities">
           {top.map((b) => (
             <div key={b.cityId} className="hero-city">

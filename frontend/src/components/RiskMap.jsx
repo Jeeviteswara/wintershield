@@ -88,7 +88,7 @@ export function tempColor(v) {
   return TEMP_STOPS[TEMP_STOPS.length - 1][1];
 }
 
-// State -> region, matching the backend's 4 regional branches.
+// State -> region, matching the backend's 4 regions.
 const REGION_OF = [["north", ["jammu", "kashmir", "ladakh", "himachal", "punjab", "chandigarh", "haryana", "delhi", "uttarakhand", "uttaranchal", "uttar pradesh", "rajasthan"]],
   ["east", ["bihar", "jharkhand", "bengal", "odisha", "orissa", "sikkim", "assam", "arunachal", "nagaland", "manipur", "mizoram", "tripura", "meghalaya", "andaman"]],
   ["west", ["gujarat", "maharashtra", "goa", "madhya pradesh", "chhattisgarh", "dadra", "daman"]],
@@ -101,7 +101,7 @@ function regionOf(state) {
   return null;
 }
 
-export default function RiskMap({ cities, regions, grid, selectedId, onSelect, focusRegion, defaultMode = "minFeelsC", height = 460 }) {
+export default function RiskMap({ cities, regions, depots, grid, selectedId, onSelect, focusRegion, defaultMode = "minFeelsC", height = 460 }) {
   const branches = cities;
   const el = useRef(null);
   const map = useRef(null);
@@ -178,11 +178,17 @@ export default function RiskMap({ cities, regions, grid, selectedId, onSelect, f
         html: `<span>${b.name}</span>`, iconSize: [0, 0] }) }).addTo(g);
       if (onSelect) m.on("click", () => onSelect(b.cityId));
     }
-    for (const r of regions || []) {
+    // Branches: a gold diamond at each branch's spot, labelled with its city
+    for (const d of depots || []) {
+      const dim = focusRegion && d.region !== focusRegion;
+      L.marker([d.lat, d.lon], { interactive: false, opacity: dim ? 0.35 : 1, icon: L.divIcon({ className: `depot r-${d.region}`,
+        html: `<i></i><span>${d.name}</span>`, iconSize: [0, 0] }) }).addTo(g);
+    }
+    if (!depots) for (const r of regions || []) {
       L.marker([r.lat, r.lon], { interactive: false, icon: L.divIcon({ className: `hub-label r-${r.branchId}`,
         html: `<span><b>${r.name}</b> · ${r.hub}</span>`, iconSize: [0, 0] }) }).addTo(g);
     }
-  }, [branches, regions, selectedId, onSelect, focusRegion]);
+  }, [branches, regions, depots, selectedId, onSelect, focusRegion]);
 
   const lo = TEMP_STOPS[0][0], hi = TEMP_STOPS[TEMP_STOPS.length - 1][0];
   return (
@@ -197,7 +203,7 @@ export default function RiskMap({ cities, regions, grid, selectedId, onSelect, f
       </div>
       <div className="map-legend">
         {mode === "regions" ? (<>
-          <strong>4 regional branches</strong>
+          <strong>4 regions · 18 branches</strong>
           <div className="risk-keys">{Object.entries(REGION_COLOR).map(([k, c]) => (
             <span key={k}><i className="sq" style={{ background: c }} />{k[0].toUpperCase() + k.slice(1)}</span>))}</div>
         </>) : <strong>{mode === "minFeelsC" ? "Feels-like low tonight" : "Temperature now"}</strong>}

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import db
 import travel
 import orders as O
-from catalog import CITY_BY_ID, ITEM_TYPES, REGION_NAMES
+from catalog import CITY_BY_ID, ITEM_TYPES, REGION_NAMES, branch_label, nearest_branch, region_for_state
 from delivery import safe_advance
 from dispatch import safe_auto_dispatch
 from scoring import band_for
@@ -29,15 +29,40 @@ def me(event):
     return 200, {**who, "regionName": REGION_NAMES.get(who["branchId"])}
 
 
+def _locality(raw, branch_id):
+    """The customer's own area from "Use my location": area name (e.g. Kolathur), town (e.g. Chennai), state and a
+    position rounded to about 1 km. Optional. The region still comes from the chosen city and must match the state's."""
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise BadRequest("Invalid location")
+    name, state, town = db.text(raw, "name", 60), db.text(raw, "state", 60), db.text(raw, "town", 60)
+    lat, lon = raw.get("lat"), raw.get("lon")
+    if not name or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lon)):
+        raise BadRequest("Invalid location")
+    if not (6 <= lat <= 38 and 68 <= lon <= 98):
+        raise BadRequest("WinterShield only delivers within India")
+    region = region_for_state(state)
+    if region and region != branch_id:
+        raise BadRequest("Your location and the chosen city are in different regions. Choose your city again.")
+    return {"localityName": name, "localityTown": town if town and town != name else None, "localityState": state or None,
+            "localityLat": round(float(lat), 2), "localityLon": round(float(lon), 2)}
+
+
 def place(event):
     me_ = db.require(event, "customer")
     data = db.body(event)
     city = CITY_BY_ID.get(data.get("cityId"))
     if not city:
         raise BadRequest("Choose your city")
-    branch_id = city["region"]
+    region = city["region"]
+    locality = _locality(data.get("locality"), region)
+    # The order goes to the branch of this region that is closest to the customer (their area, or their city)
+    dest = (locality["localityLat"], locality["localityLon"]) if locality else (city["lat"], city["lon"])
+    branch = nearest_branch(region, *dest)
+    branch_id = branch["branchId"]
     if not db.get("branches", branchId=branch_id):
-        raise BadRequest("That regional branch is not set up yet")
+        raise BadRequest("That branch is not set up yet. Please try again later.")
 
     raw_lines = data.get("lines")
     if not isinstance(raw_lines, list) or not 1 <= len(raw_lines) <= len(ITEM_TYPES):
@@ -77,16 +102,18 @@ def place(event):
         "orderId": db.new_id("ord"), "customerId": me_["sub"],
         "customerName": customer_name, "customerEmail": me_["email"],
         "phone": phone, "address": address, "people": people, "note": db.text(data, "note", 280),
-        "branchId": branch_id, "cityId": city["cityId"], "cityName": city["name"], "lines": lines, "urgency": urgency, "status": "PENDING", "version": 1,
+        "branchId": branch_id, "region": region, "branchName": branch["name"], "cityId": city["cityId"], "cityName": city["name"], "lines": lines, "urgency": urgency, "status": "PENDING", "version": 1,
         "createdAt": now, "updatedAt": now, "timeline": [O.timeline_event("PENDING", "customer", "Order placed")],
-        **travel.estimate(city["cityId"], branch_id),  # distanceKm, travelSeconds from the region's hub
+        # distanceKm, travelSeconds from the branch to the customer's area (or the chosen city)
+        **travel.estimate(branch_id, *dest),
+        **locality,
     }
     scored = score_order(order, O.city_weather(get_grid(), city["cityId"]))
     order["scoreAtIntake"] = scored["score"]
     ok = db.transact([
         db.tx_put("orders", order, condition="attribute_not_exists(orderId)"),
         db.tx_put("activity", db.activity_item(branch_id, "order_placed", order["orderId"],
-                                               f"New customer order received: {customer_name}, {city['name']}, {people} people "
+                                               f"New customer order received: {customer_name}, {locality.get('localityName') or city['name']}, {people} people "
                                                f"({sum(l['qty'] for l in lines)} items). Priority score calculated: {scored['score']} ({band_for(scored['score'])})",
                                                "customer", me_["sub"])),
     ])

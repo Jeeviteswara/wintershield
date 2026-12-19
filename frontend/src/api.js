@@ -29,5 +29,8 @@ export const api = {
   // HQ (main admin)
   hqOverview: () => call("GET", "/hq/overview"),
   hqSimulate: (action) => call("POST", "/hq/simulate", { action }),
-  hqHistory: (region) => call("GET", `/hq/history${region ? `?region=${encodeURIComponent(region)}` : ""}`),
+  hqHistory: (region, branch) => {
+    const q = new URLSearchParams({ ...(region ? { region } : {}), ...(branch ? { branch } : {}) }).toString();
+    return call("GET", `/hq/history${q ? `?${q}` : ""}`);
+  },
 };

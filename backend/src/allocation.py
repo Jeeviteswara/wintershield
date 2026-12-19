@@ -41,7 +41,7 @@ def plan_allocation(scored_orders, inventory, exclude=()):
                 "orderId": o["orderId"], "version": o["version"], "lines": new_lines, "changes": changes,
                 "newStatus": "ALLOCATED" if short_total == 0 else "PARTIAL",
                 "short": short_total, "score": o.get("score"), "band": o.get("effectiveBand"),
-                "customerName": o.get("customerName"), "cityName": o.get("cityName"), "createdAt": o["createdAt"],
+                "customerName": o.get("customerName"), "cityName": o.get("cityName"), "localityName": o.get("localityName"), "createdAt": o["createdAt"],
             })
         if short_total:
             unmet.append({"orderId": o["orderId"], "short": short_total,

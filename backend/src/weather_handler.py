@@ -8,7 +8,7 @@ import json
 import urllib.request
 
 import db
-from catalog import CITIES, GRID_ID
+from catalog import CITIES, GRID_ID, REGION_IDS
 
 SOURCE = "Open-Meteo"
 URL = ("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
@@ -69,7 +69,8 @@ def get_grid():
 
 def refresh_all():
     results = []
-    branches = db.branches()
+    # Hub weather for the 4 region records; branches use their city's reading from the map grid.
+    branches = [b for b in db.branches() if b["branchId"] in REGION_IDS]
     try:
         results.append({"map": refresh_grid()})
     except Exception as e:

@@ -49,7 +49,7 @@ export default function CustomerApp({ user, network, onSignOut }) {
     { id: "current", label: "Active orders", icon: "bag", badge: current.length || null },
     { id: "history", label: "Order history", icon: "history" },
   ];
-  const titles = { order: ["Request winter relief", "Your order goes to your region's WinterShield branch: North, East, West or South."],
+  const titles = { order: ["Request winter relief", "Your order goes to the WinterShield branch nearest to you, with its own stock and delivery partners."],
     current: ["Active orders", "Waiting, assigned, on the way, or delivered and waiting for you to confirm."],
     history: ["Order history", "Orders you confirmed as received, and cancelled orders. Kept permanently."] };
 
@@ -75,7 +75,7 @@ export default function CustomerApp({ user, network, onSignOut }) {
               <tbody>{orders.history.map((o) => (
                 <tr key={o.orderId}>
                   <td className="nowrap">{clock(o.createdAt)}</td>
-                  <td className="mono">{o.orderId}</td><td>{o.city}<div className="muted small">{o.region} region</div></td>
+                  <td className="mono">{o.orderId}</td><td>{o.locality || o.city}<div className="muted small">{o.branchName} · {o.region} region</div></td>
                   <td>{o.lines.map((l) => <div key={l.itemType}>{o.status === "COMPLETED" ? `${l.delivered || 0} of ${l.qty}` : l.qty} × {l.label}</div>)}</td>
                   <td><StatusPill status={o.status} /></td>
                   <td className="nowrap">{o.acknowledgedAt ? clock(o.acknowledgedAt) : "—"}</td>
@@ -87,6 +87,31 @@ export default function CustomerApp({ user, network, onSignOut }) {
       ) : <Spinner />)}
     </Shell>
   );
+}
+
+// Turning coordinates into a town name uses BigDataCloud's free reverse-geocoding service (no key needed).
+const GEO_URL = "https://api.bigdatacloud.net/data/reverse-geocode-client";
+const CITY_ALIAS = { bangalore: "bengaluru", bombay: "mumbai", calcutta: "kolkata", madras: "chennai", trivandrum: "thiruvananthapuram",
+  cochin: "kochi", vizag: "visakhapatnam", hubli: "hubballi", "new delhi": "delhi", gurgaon: "gurugram" };
+const normName = (n) => { const s = String(n || "").toLowerCase().replace(/\s+(city|district)$/, "").trim(); return CITY_ALIAS[s] || s; };
+const normState = (n) => {
+  let s = String(n || "").toLowerCase().replace(/&/g, " and ").replace(/\s+/g, " ").trim();
+  for (const p of ["national capital territory of ", "nct of ", "state of ", "union territory of "]) if (s.startsWith(p)) s = s.slice(p.length);
+  return s;
+};
+async function lookupTown(lat, lon) {
+  const r = await fetch(`${GEO_URL}?latitude=${lat}&longitude=${lon}&localityLanguage=en`);
+  if (!r.ok) throw new Error("lookup failed");
+  const d = await r.json();
+  if (d.countryCode && d.countryCode !== "IN") return { outside: true, country: d.countryName };
+  // locality is the most specific place (e.g. Kolathur); city is the town it belongs to (e.g. Chennai)
+  const town = d.city || d.locality || "", areaName = d.locality || d.city || "";
+  return { name: town, area: areaName, state: d.principalSubdivision || "" };
+}
+
+function kmBetween(a, b, c, d) {
+  const r = Math.PI / 180, x = Math.sin(((c - a) * r) / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(((d - b) * r) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(x));
 }
 
 function nearest(cities, lat, lon) {
@@ -108,6 +133,7 @@ function OrderForm({ network, openCount, onPlaced, defaultName }) {
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [locMsg, setLocMsg] = useState("");
+  const [locality, setLocality] = useState(null); // the customer's own town, when "Use my location" found it
   const city = cities.find((c) => c.cityId === cityId);
   const region = regions.find((r) => r.branchId === city?.region);
   const set = (k, v) => { setForm({ ...form, [k]: v }); setErrors({ ...errors, [k]: undefined }); };
@@ -121,12 +147,32 @@ function OrderForm({ network, openCount, onPlaced, defaultName }) {
 
   const locate = () => {
     if (!navigator.geolocation) return setLocMsg("Location isn't available in this browser.");
-    setLocMsg("Finding your nearest branch…");
-    navigator.geolocation.getCurrentPosition(
-      (p) => { const c = nearest(cities, p.coords.latitude, p.coords.longitude); if (c) { setCityId(c.cityId); setLocMsg(`Nearest city: ${c.name}. Your location isn't stored.`); } },
-      () => setLocMsg("Couldn't get your location. Choose your city instead."),
-      { timeout: 8000 });
+    setLocMsg("Finding your area…");
+    navigator.geolocation.getCurrentPosition(async (p) => {
+      const lat = p.coords.latitude, lon = p.coords.longitude;
+      let town = null;
+      try { town = await lookupTown(lat, lon); } catch { town = null; }
+      if (town?.outside) { setLocality(null); return setLocMsg(`You seem to be in ${town.country}. WinterShield delivers only within India.`); }
+      const regionId = town?.state ? network?.stateRegions?.[normState(town.state)] : null;
+      const pool = regionId ? cities.filter((c) => c.region === regionId) : cities;
+      const exact = town?.name && pool.find((c) => normName(c.name) === normName(town.name));
+      const c = exact || nearest(pool, lat, lon);
+      if (!c) return setLocMsg("Couldn't match your location. Choose your city instead.");
+      setCityId(c.cityId);
+      // Your area and a position rounded to about 1 km pick the nearest branch and measure the trip.
+      const area = town?.area || town?.name || `Near ${c.name}`;
+      const townName = town?.name || c.name;
+      setLocality({ name: area, town: townName, state: town?.state || c.state, lat: Math.round(lat * 100) / 100, lon: Math.round(lon * 100) / 100 });
+      const where = area !== townName ? `${area}, ${townName}` : townName;
+      setLocMsg(town?.name ? `You're in ${where}${town.state ? `, ${town.state}` : ""}.` + (exact ? "" : ` Nearest WinterShield city: ${c.name}.`)
+        : `Nearest WinterShield city: ${c.name}. (We couldn't look up your area's name.)`);
+    }, () => setLocMsg("Couldn't get your location. Choose your city instead."), { timeout: 10000 });
   };
+
+  // The branch that will handle the order: the nearest one in the region, to the customer's area or chosen city
+  const dest = locality ? [locality.lat, locality.lon] : city ? [city.lat, city.lon] : null;
+  const myBranch = dest && (network?.branches || []).filter((b) => b.region === city?.region)
+    .map((b) => ({ ...b, km: kmBetween(b.lat, b.lon, dest[0], dest[1]) })).sort((a, z) => a.km - z.km)[0];
 
   async function submit(e) {
     e.preventDefault();
@@ -144,7 +190,7 @@ function OrderForm({ network, openCount, onPlaced, defaultName }) {
     setBusy(true);
     try {
       const lines = Object.entries(qty).filter(([, v]) => v > 0).map(([itemType, v]) => ({ itemType, qty: v }));
-      const o = await api.placeOrder({ cityId, lines, ...form, people });
+      const o = await api.placeOrder({ cityId, lines, ...form, people, ...(locality ? { locality } : {}) });
       setQty({}); setForm({ ...form, note: "", consent: false });
       onPlaced(o);
     } catch (err) {
@@ -158,7 +204,7 @@ function OrderForm({ network, openCount, onPlaced, defaultName }) {
         <div className="field">
           <span className="field-label">City</span>
           <div className="row">
-            <select value={cityId} onChange={(e) => { setCityId(e.target.value); setErrors({ ...errors, cityId: undefined }); }}>
+            <select value={cityId} onChange={(e) => { setCityId(e.target.value); setLocality(null); setLocMsg(""); setErrors({ ...errors, cityId: undefined }); }}>
               <option value="">Choose your city…</option>
               {regions.map((r) => (
                 <optgroup key={r.branchId} label={`${r.name} region (${r.hub} hub)`}>
@@ -170,8 +216,11 @@ function OrderForm({ network, openCount, onPlaced, defaultName }) {
             <button type="button" className="btn ghost" onClick={locate}><Icon name="locate" size={16} />Use my location</button>
           </div>
           {locMsg && <small className="muted">{locMsg}</small>}
+          {locality && <small className="muted">To find your area, your position was sent once to BigDataCloud. WinterShield keeps only the
+            area name and a position rounded to about 1 km, to pick your nearest branch and estimate the trip.</small>}
           {errors.cityId && <span className="err">{errors.cityId}</span>}
-          {region && <small className="muted">Your order is handled only by the <b>{region.name}</b> region ({region.hub} hub) and its delivery partners.</small>}
+          {myBranch && <small className="nearest-branch"><Icon name="pin" size={14} />Your nearest branch: <b>{myBranch.name} branch</b>
+            ({region?.name} region), about {Math.max(1, Math.round(myBranch.km * 1.25))} km away by road. Its own stock and delivery partners serve your order.</small>}
         </div>
 
         <div className="field">
@@ -247,7 +296,7 @@ function OrderForm({ network, openCount, onPlaced, defaultName }) {
               <RiskPill risk={city.risk} />
             </div>
           ) : <p className="muted">Choose your city, or tap a dot on the map.</p>}
-          <RiskMap cities={cities} regions={regions} grid={network?.map} selectedId={cityId} onSelect={setCityId}
+          <RiskMap cities={cities} regions={regions} depots={network?.branches} grid={network?.map} selectedId={cityId} onSelect={(id) => { setCityId(id); setLocality(null); setLocMsg(""); }}
             focusRegion={city?.region} height={440} />
         </Panel>
         <p className="muted small">Your region ranks every order with a priority score out of 100: how soon you need it (40%),
@@ -278,7 +327,8 @@ function OrderCard({ order, onChanged }) {
     <article className="panel order-card">
       <header className="order-head">
         <div>
-          <strong>{order.city} · {order.region} region</strong>
+          <strong>{order.locality || order.city}{order.locality && order.localityTown ? `, ${order.localityTown}` : ""} · {order.region} region</strong>
+          <div className="muted small">Handled by the {order.branchName}</div>
           <span className="muted mono"> · {order.orderId}</span>
           <div className="muted small">Placed {timeAgo(order.createdAt)} · {URGENCY[order.urgency]}
             {order.people ? ` · ${order.people} ${order.people > 1 ? "people" : "person"}` : ""}
@@ -304,7 +354,7 @@ function OrderCard({ order, onChanged }) {
       {short > 0 && ["ASSIGNED", "ON_THE_WAY", "DELIVERED"].includes(order.status) &&
         <p className="muted small">{short} item{short > 1 ? "s were" : " was"} out of stock and couldn't be sent.</p>}
       {order.travelSeconds && !["DELIVERED", "COMPLETED"].includes(order.status) && (
-        <p className="muted small"><Icon name="clock" size={14} /> Estimated trip from the {order.region} hub ({order.hub || "regional hub"}):
+        <p className="muted small"><Icon name="clock" size={14} /> Estimated trip from the {order.branchName}:
           about {duration(order.travelSeconds)}{order.distanceKm ? ` for ${order.distanceKm} km by road` : ""}.
           This is an estimate from distance; there is no live traffic data.</p>
       )}

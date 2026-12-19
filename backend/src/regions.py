@@ -1,18 +1,21 @@
-"""Read model for one regional branch (used by the HQ dashboard)."""
+"""Read model for the main admin: each branch's queue, partners, stock and activity, grouped by region."""
 from datetime import datetime, timezone
 
 import db
 import orders as O
 from allocation import priority_key
-from catalog import ITEM_LABELS, REGION_NAMES
+from catalog import BRANCH_BY_ID, BRANCHES_IN, ITEM_LABELS, REGION_NAMES, REGIONS, branch_label, region_of
 
 WAITING = ("PENDING", "PARTIAL", "ALLOCATED")
 DISPATCHED = ("ASSIGNED", "ON_THE_WAY", "DELIVERED")
+LEGACY_IDS = [r["branchId"] for r in REGIONS]  # orders placed before branches existed used the region id
 
 
-def region_snapshot(branch_id, grid, now=None, activity_limit=40):
+def branch_snapshot(branch_id, grid, now=None, activity_limit=40):
     now = now or datetime.now(timezone.utc)
-    branch = db.get("branches", branchId=branch_id) or {"branchId": branch_id}
+    stored = db.get("branches", branchId=branch_id) or {}
+    info = BRANCH_BY_ID.get(branch_id, {"branchId": branch_id, "region": branch_id, "name": REGION_NAMES.get(branch_id)})
+    weather = O.city_weather(grid, info.get("cityId")) if info.get("cityId") else stored.get("weather")
     orders = O.enrich_for_branch(db.query("orders", "branchId", branch_id, index="byBranch"), grid, now)
     inventory = db.query("inventory", "branchId", branch_id)
     for i in inventory:
@@ -33,18 +36,50 @@ def region_snapshot(branch_id, grid, now=None, activity_limit=40):
         "completedTotal": len(completed),
         "partnersFree": len(free), "partnersTotal": len(partners),
         "stockAvailable": sum(int(i.get("availableQty", 0)) for i in inventory),
+        "simOrders": sum(1 for o in orders if o.get("simulated")),
+        "simCompleted": sum(1 for o in completed if o.get("simulated")),
     }
-    return {"branch": {**O.branch_public(branch, now), "name": REGION_NAMES.get(branch_id, branch_id)},
-            "summary": summary, "waiting": waiting, "ongoing": ongoing,
+    branch = {**O.branch_public({**info, "weather": weather}, now), "branchId": branch_id,
+              "region": info.get("region"), "label": branch_label(branch_id)}
+    branch.pop("partners", None)
+    branch.pop("simPartners", None)
+    return {"branch": branch, "summary": summary, "waiting": waiting, "ongoing": ongoing,
             "inventory": inventory, "partners": partners, "activity": activity}
 
 
-def history(branch_id=None, limit=500):
+def _add(total, part):
+    for k, v in part.items():
+        total[k] = total.get(k, 0) + v
+    return total
+
+
+def region_views(grid, now=None):
+    """The 4 regions, each with its branches' snapshots and summed totals."""
+    now = now or datetime.now(timezone.utc)
+    out = []
+    for r in REGIONS:
+        snaps = [branch_snapshot(b["branchId"], grid, now) for b in BRANCHES_IN[r["branchId"]]]
+        legacy = branch_snapshot(r["branchId"], grid, now)  # orders placed before branches existed
+        if legacy["summary"]["active"]:
+            snaps.append(legacy)
+        summary = {}
+        for s in snaps:
+            _add(summary, s["summary"])
+        out.append({"region": {"regionId": r["branchId"], "name": r["name"], "color": r["color"]},
+                    "summary": summary, "branches": snaps})
+    return out
+
+
+def history(region=None, branch=None, limit=500):
     """Closed orders (completed or cancelled), newest first. Never deleted from the database."""
+    ids = [branch] if branch else [b["branchId"] for rid in ([region] if region else BRANCHES_IN) for b in BRANCHES_IN[rid]]
+    if not branch:
+        ids += [rid for rid in LEGACY_IDS if not region or rid == region]
     rows = []
-    for region in ([branch_id] if branch_id else list(REGION_NAMES)):
-        for o in db.query("orders", "branchId", region, index="byBranch"):
+    for bid in ids:
+        for o in db.query("orders", "branchId", bid, index="byBranch"):
             if o["status"] in O.CLOSED:
-                rows.append({**o, "lines": O.with_labels(o["lines"]), "region": REGION_NAMES.get(region, region)})
+                rows.append({**o, "lines": O.with_labels(o["lines"]), "region": REGION_NAMES.get(region_of(bid), bid),
+                             "branchLabel": branch_label(bid)})
     rows.sort(key=lambda o: o.get("acknowledgedAt") or o["updatedAt"], reverse=True)
     return rows[:limit]

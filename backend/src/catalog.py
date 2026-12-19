@@ -1,8 +1,8 @@
-"""Regions (branches), the cities each one serves, items and opening stock.
+"""Regions, branches, the cities each region serves, items and opening stock.
 
-India is split into 4 regional branches. A customer picks their city, and the order
-goes to that city's regional branch. Orders are prioritised only against other orders
-in the same region, using the live weather of each order's own city.
+India is split into 4 regions. Each region has several branches in its major cities; a branch has
+its own stock, 3 delivery partners and its own priority queue. A customer's order goes to the
+branch of their region that is nearest to them, using the live weather of the customer's city.
 """
 
 REGIONS = [
@@ -59,18 +59,115 @@ ITEM_LABELS = {i["itemType"]: i["label"] for i in ITEMS}
 
 OPENING_STOCK = {"blanket": 400, "warmclothes": 250, "foodpack": 300, "firstaid": 150}
 
-# Fixed delivery partners. They belong permanently to their region; the system assigns them.
-REAL_PARTNERS = {
-    "north": ["Rajesh Kumar", "Priya Sharma", "Gurpreet Singh"],
-    "east": ["Subhash Das", "Ananya Bose", "Ravi Prasad"],
-    "west": ["Sachin Patil", "Neha Joshi", "Imran Shaikh"],
-    "south": ["Karthik Reddy", "Lakshmi Iyer", "Joseph Mathew"],
+GRID_ID = "_map"
+
+
+# Every Indian state / union territory -> region. Used when a customer's location is in a town we don't list,
+# so the order still goes to the right region (a Goa order always goes West).
+STATE_REGION = {
+    "delhi": "north", "haryana": "north", "punjab": "north", "chandigarh": "north", "himachal pradesh": "north",
+    "jammu and kashmir": "north", "ladakh": "north", "uttarakhand": "north", "uttar pradesh": "north", "rajasthan": "north",
+    "west bengal": "east", "bihar": "east", "jharkhand": "east", "odisha": "east", "assam": "east", "meghalaya": "east",
+    "sikkim": "east", "arunachal pradesh": "east", "nagaland": "east", "manipur": "east", "mizoram": "east", "tripura": "east",
+    "andaman and nicobar islands": "east", "andaman and nicobar": "east",
+    "maharashtra": "west", "gujarat": "west", "goa": "west", "madhya pradesh": "west", "chhattisgarh": "west",
+    "dadra and nagar haveli and daman and diu": "west", "dadra and nagar haveli": "west", "daman and diu": "west",
+    "karnataka": "south", "tamil nadu": "south", "kerala": "south", "telangana": "south", "andhra pradesh": "south",
+    "puducherry": "south", "pondicherry": "south", "lakshadweep": "south",
 }
-SIM_PARTNERS = {
-    "north": ["Vikram Chauhan", "Pooja Rawat", "Harjeet Gill"],
-    "east": ["Sourav Ghosh", "Rupa Mahato", "Biswajit Roy"],
-    "west": ["Aditya Kulkarni", "Sneha Desai", "Faisal Khan"],
-    "south": ["Arun Kumar", "Divya Nair", "Suresh Babu"],
+_STATE_PREFIXES = ("national capital territory of ", "nct of ", "state of ", "union territory of ")
+
+
+def norm_state(name):
+    s = " ".join(str(name or "").lower().replace("&", " and ").split())
+    for p in _STATE_PREFIXES:
+        if s.startswith(p):
+            s = s[len(p):]
+    return s
+
+
+def region_for_state(name):
+    return STATE_REGION.get(norm_state(name))
+
+
+# ---------------------------------------------------------------------------------------------
+# Branches. Each region has several branches in its major cities. A branch has its own stock,
+# its own 3 delivery partners and its own priority queue. A customer's order goes to the branch
+# nearest to them inside their region. Each branch sits at a fixed spot inside its city
+# (a generated point 2-6 km from the city centre), not at the centre itself.
+# ---------------------------------------------------------------------------------------------
+import math as _math
+import random as _random
+
+BRANCH_CITIES = {
+    "north": ["delhi", "chandigarh", "jaipur", "lucknow", "srinagar"],
+    "east": ["kolkata", "patna", "bhubaneswar", "guwahati"],
+    "west": ["mumbai", "ahmedabad", "pune", "bhopal", "nagpur"],
+    "south": ["bengaluru", "chennai", "hyderabad", "kochi"],
+}
+# Delivery partners: realistic full names, 6 per branch (3 real, 3 used only by the simulation).
+_PEOPLE = {
+    "north": ["Rajesh Kumar", "Priya Sharma", "Gurpreet Singh", "Vikram Chauhan", "Pooja Rawat", "Harjeet Gill",
+              "Amit Verma", "Sunita Yadav", "Harpreet Kaur", "Manish Saxena", "Neelam Rana", "Jaspreet Sandhu",
+              "Rakesh Meena", "Kavita Rathore", "Arvind Joshi", "Mahendra Singh Shekhawat", "Seema Choudhary", "Deepak Agarwal",
+              "Sanjay Mishra", "Shabnam Bano", "Alok Srivastava", "Rahul Tripathi", "Farah Naqvi", "Vinod Pandey",
+              "Bilal Ahmad", "Shazia Mir", "Tariq Lone", "Mushtaq Wani", "Insha Bhat", "Javid Dar"],
+    "east": ["Subhash Das", "Ananya Bose", "Partha Ghosh", "Sourav Ghosh", "Rupa Mahato", "Biswajit Roy",
+             "Ravi Prasad", "Sunita Kumari", "Manoj Sinha", "Ranjit Yadav", "Priyanka Jha", "Amarnath Paswan",
+             "Bijay Mohanty", "Sasmita Nayak", "Pradeep Behera", "Lipika Sahu", "Debasish Panda", "Rashmi Mishra",
+             "Bhaskar Barua", "Nilima Saikia", "Dipankar Kalita", "Mridul Bora", "Jonali Deka", "Hemanta Gogoi"],
+    "west": ["Sachin Patil", "Neha Joshi", "Imran Shaikh", "Aditya Kulkarni", "Sneha Desai", "Faisal Khan",
+             "Hitesh Patel", "Sonal Shah", "Jignesh Mehta", "Bhavna Trivedi", "Rakesh Parmar", "Hetal Chauhan",
+             "Ganesh Jadhav", "Rupali Pawar", "Tushar Gaikwad", "Swati Deshpande", "Nilesh Shinde", "Asha More",
+             "Rajendra Tiwari", "Komal Raghuwanshi", "Arif Qureshi", "Pradeep Thakur", "Shweta Dubey", "Manoj Malviya",
+             "Prashant Wankhede", "Vaishali Bhoyar", "Sameer Sheikh", "Rohini Deshmukh", "Amol Kale", "Pallavi Meshram"],
+    "south": ["Karthik Reddy", "Lakshmi Iyer", "Joseph Mathew", "Arun Kumar", "Divya Nair", "Suresh Babu",
+              "Senthil Murugan", "Anitha Raman", "Venkatesh Subramanian", "Kavitha Selvam", "Rajesh Pandian", "Meena Sundaram",
+              "Srinivas Rao", "Swapna Reddy", "Mohammed Ghouse", "Ramya Goud", "Naresh Yadav", "Sravani Chowdary",
+              "Biju Varghese", "Anjali Menon", "Shaji Thomas", "Reshma Pillai", "Vinod Kurian", "Sreeja Nambiar"],
 }
 
-GRID_ID = "_map"
+
+def _spot(city, branch_id):
+    rnd = _random.Random(branch_id)                       # fixed: same spot on every deploy
+    km, ang = rnd.uniform(2, 6), rnd.uniform(0, 2 * _math.pi)
+    lat = city["lat"] + km * _math.cos(ang) / 111.0
+    lon = city["lon"] + km * _math.sin(ang) / (111.0 * _math.cos(_math.radians(city["lat"])))
+    return round(lat, 4), round(lon, 4)
+
+
+BRANCHES = []
+for _region, _cities in BRANCH_CITIES.items():
+    _people = _PEOPLE[_region]
+    for _i, _cid in enumerate(_cities):
+        _city = CITY_BY_ID[_cid]
+        _bid = f"{_region}-{_cid}"
+        _lat, _lon = _spot(_city, _bid)
+        BRANCHES.append({"branchId": _bid, "region": _region, "cityId": _cid, "name": _city["name"], "state": _city["state"],
+                         "lat": _lat, "lon": _lon, "partners": _people[_i * 6:_i * 6 + 3],
+                         "simPartners": _people[_i * 6 + 3:_i * 6 + 6]})
+BRANCH_BY_ID = {b["branchId"]: b for b in BRANCHES}
+BRANCH_IDS = [b["branchId"] for b in BRANCHES]
+BRANCHES_IN = {r: [b for b in BRANCHES if b["region"] == r] for r in BRANCH_CITIES}
+
+
+def region_of(branch_id):
+    """Region id for a branch id. Orders placed before branches existed used the region id itself."""
+    b = BRANCH_BY_ID.get(branch_id)
+    return b["region"] if b else branch_id
+
+
+def branch_label(branch_id):
+    b = BRANCH_BY_ID.get(branch_id)
+    return f"{b['name']} branch" if b else f"{REGION_NAMES.get(branch_id, branch_id)} region"
+
+
+def _km(lat1, lon1, lat2, lon2):
+    p1, p2 = _math.radians(lat1), _math.radians(lat2)
+    a = _math.sin((p2 - p1) / 2) ** 2 + _math.cos(p1) * _math.cos(p2) * _math.sin(_math.radians(lon2 - lon1) / 2) ** 2
+    return 2 * 6371 * _math.asin(_math.sqrt(a))
+
+
+def nearest_branch(region, lat, lon):
+    """The branch of `region` closest to a point."""
+    return min(BRANCHES_IN[region], key=lambda b: _km(b["lat"], b["lon"], lat, lon))

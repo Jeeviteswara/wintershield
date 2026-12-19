@@ -6,7 +6,7 @@ PENDING -> PARTIAL / ALLOCATED -> ASSIGNED -> ON_THE_WAY -> DELIVERED -> COMPLET
 from datetime import datetime, timedelta, timezone
 
 import db
-from catalog import REGIONS
+from catalog import branch_label, region_of
 from catalog import ITEM_LABELS
 from scoring import parse_iso, score_order, risk_level
 
@@ -117,7 +117,8 @@ def enrich_for_branch(orders, grid, now=None):
 
 def customer_view(o, region_names):
     return {
-        "orderId": o["orderId"], "branchId": o["branchId"], "region": region_names.get(o["branchId"], o["branchId"]),
+        "orderId": o["orderId"], "branchId": o["branchId"], "region": region_names.get(region_of(o["branchId"]), o["branchId"]),
+        "branchName": branch_label(o["branchId"]),
         "city": o.get("cityName", ""),
         "status": o["status"], "lines": with_labels(o["lines"]), "urgency": o["urgency"],
         "createdAt": o["createdAt"], "updatedAt": o["updatedAt"], "timeline": o.get("timeline", []),
@@ -125,7 +126,8 @@ def customer_view(o, region_names):
         "assignedAt": o.get("assignedAt"), "departedAt": o.get("departedAt"), "etaSeconds": o.get("etaSeconds"),
         "deliveredAt": o.get("deliveredAt"), "scoreAtIntake": o.get("scoreAtIntake"),
         "distanceKm": o.get("distanceKm"), "travelSeconds": o.get("travelSeconds"),
-        "hub": next((r["hub"] for r in REGIONS if r["branchId"] == o.get("branchId")), None),
+        "locality": o.get("localityName"), "localityState": o.get("localityState"),
+        "localityTown": o.get("localityTown"),
         "partnerName": o.get("partnerName"), "address": o.get("address"), "note": o.get("note", ""),
         "canCancel": can_customer_cancel(o),
         "cancelUntil": cancel_deadline(o).isoformat(timespec="seconds").replace("+00:00", "Z"),

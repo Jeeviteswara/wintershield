@@ -1,7 +1,7 @@
-"""Automatic dispatch for one regional branch.
+"""Automatic dispatch for one branch.
 
 Runs after a new order, after a delivery frees a partner, after a restock and on every
-simulation tick. Priority is only ever compared inside the same region.
+simulation tick. Priority is only ever compared inside the same branch.
 
 1. Orders already fully reserved but waiting for a partner get the next free partner,
    highest priority first.
@@ -14,7 +14,7 @@ double-book stock or a partner.
 import db
 import orders as O
 from allocation import assign_partners, free_partners, plan_allocation, priority_key
-from catalog import REGION_NAMES
+from catalog import branch_label
 from weather_handler import get_grid
 
 
@@ -34,13 +34,13 @@ def commit_plan(branch_id, plan, by="system", actor=("system", "")):
         extra, vals = ", #l = :lines, scoreAtDispatch = :sc", {":lines": plan["lines"], ":sc": plan.get("score") or 0}
         score = int(round(plan.get("score") or 0))
         note = "Stock reserved" if plan["short"] == 0 else "Stock reserved, %d items short" % plan["short"]
-        text = f"{note} for {plan.get('customerName', 'order')} in {plan.get('cityName', '')} (priority score {score}); waiting for a free partner"
+        text = f"{note} for {plan.get('customerName', 'order')} in {(plan.get('localityName') or plan.get('cityName', ''))} (priority score {score}); waiting for a free partner"
         if partner_id:
             extra += ", partnerId = :p, partnerName = :pn, assignedAt = :now2"
             vals.update({":p": partner_id, ":pn": partner_name, ":now2": now})
             note += f"; assigned to {partner_name}"
             text = (f"{partner_name} assigned to deliver an order to {plan.get('customerName', '')} in "
-                    f"{plan.get('cityName', '')}. Priority score: {score}")
+                    f"{(plan.get('localityName') or plan.get('cityName', ''))}. Priority score: {score}")
         ref = {"orderId": plan["orderId"], "version": plan["version"]}
         out = stock + [O.order_update(ref, status, by, extra, vals, allowed=("PENDING", "PARTIAL"), note=note),
                        db.tx_put("activity", db.activity_item(branch_id, "partner_assigned" if partner_id else "stock_reserved",
@@ -60,7 +60,7 @@ def commit_plan(branch_id, plan, by="system", actor=("system", "")):
 def assign_order(order, partner, by="system", actor=("system", "")):
     short = sum(int(l["qty"]) - int(l["allocated"]) for l in order["lines"])
     note = f"Assigned to {partner['name']}" + (f" ({short} items short)" if short else "")
-    text = (f"{partner['name']} assigned to deliver an order to {order['customerName']} in {order.get('cityName', '')}. "
+    text = (f"{partner['name']} assigned to deliver an order to {order['customerName']} in {(order.get('localityName') or order.get('cityName', ''))}. "
             f"Priority score: {int(round(order.get('score') or 0))}")
     now = db.now_iso()
     ok = db.transact([
@@ -90,8 +90,8 @@ def auto_dispatch(branch_id, grid=None):
             partner = free.pop(0)
             ok, note = assign_order(o, partner)
             if ok:
-                events.append(f"{REGION_NAMES.get(branch_id, branch_id)}: {partner['name']} → {o['customerName']} "
-                              f"({o.get('cityName')}, score {int(round(o.get('score') or 0))})")
+                events.append(f"{branch_label(branch_id)}: {partner['name']} → {o['customerName']} "
+                              f"({(o.get('localityName') or o.get('cityName'))}, score {int(round(o.get('score') or 0))})")
         # 2. reserve stock for waiting orders, then pair with remaining free partners
         inventory = db.query("inventory", "branchId", branch_id)
         plan = plan_allocation(group, inventory)
@@ -99,8 +99,8 @@ def auto_dispatch(branch_id, grid=None):
         for p in plan["plans"]:
             r = commit_plan(branch_id, p)
             if r["result"] == "committed":
-                events.append(f"{REGION_NAMES.get(branch_id, branch_id)}: "
-                              + (f"{r['partnerName']} → {p['customerName']} ({p.get('cityName')}, score {int(round(p.get('score') or 0))})"
+                events.append(f"{branch_label(branch_id)}: "
+                              + (f"{r['partnerName']} → {p['customerName']} ({(p.get('localityName') or p.get('cityName'))}, score {int(round(p.get('score') or 0))})"
                                  if r.get("partnerName") else f"stock reserved for {p['customerName']}, waiting for a free partner"))
     return events
 

@@ -1,8 +1,8 @@
 """Bootstrap API (header x-demo-key). Not exposed in the app UI.
 
-POST /admin/setup  {"reset": false}  create the 4 regional branches, their fixed delivery partners and
-                                     opening stock; remove legacy branches/items; fetch weather. Idempotent.
-                   {"reset": true}   also restore opening stock (partners on a delivery are left alone).
+POST /admin/setup  {"reset": false}  create the branches (several per region), each with 3 fixed delivery
+                                     partners and its own opening stock; fetch weather. Idempotent.
+                   {"reset": true}   also restore every branch's opening stock (busy partners are left alone).
                    Real orders and history are never deleted.
 POST /admin/staff  {"email", "name"}  invite the main admin (Cognito group "admin")
 """
@@ -12,7 +12,7 @@ import os
 import boto3
 
 import db
-from catalog import GRID_ID, OPENING_STOCK, REAL_PARTNERS, REGION_IDS, REGIONS
+from catalog import BRANCH_BY_ID, BRANCHES, GRID_ID, OPENING_STOCK, REGION_IDS, REGION_NAMES, REGIONS
 from weather_handler import refresh_all
 
 cognito = boto3.client("cognito-idp")
@@ -38,34 +38,43 @@ def setup(event):
         return 403, {"error": "Wrong admin key"}
     reset = db.body(event).get("reset") is True
     now = db.now_iso()
-    _wipe("branches", keep=lambda b: b["branchId"] in REGION_IDS or b["branchId"] == GRID_ID)
-    existing = {b["branchId"] for b in db.branches(ProjectionExpression="branchId")}
+    # Branches table: the 18 branches, the 4 region records (kept for orders placed before branches) and the map.
+    _wipe("branches", keep=lambda b: b["branchId"] in BRANCH_BY_ID or b["branchId"] in REGION_IDS or b["branchId"] == GRID_ID)
     for r in REGIONS:
-        if r["branchId"] not in existing:
+        if not db.get("branches", branchId=r["branchId"]):
             db.put("branches", {**r, "createdAt": now})
-    # Partners: only the fixed ones (plus any running simulation's); legacy invited partners are removed.
-    fixed = {f"{region}-p{i}" for region, names in REAL_PARTNERS.items() for i in range(1, len(names) + 1)}
-    _wipe("partners", keep=lambda p: p["branchId"] in REGION_IDS and (p["partnerId"] in fixed or p.get("simulated")))
-    for region, names in REAL_PARTNERS.items():
-        for i, name in enumerate(names, 1):
-            pid = f"{region}-p{i}"
-            current = db.get("partners", branchId=region, partnerId=pid)
+    for b in BRANCHES:
+        current = db.get("branches", branchId=b["branchId"]) or {}
+        db.put("branches", {**{k: v for k, v in b.items() if k not in ("partners", "simPartners")},
+                            "createdAt": current.get("createdAt", now)})
+    # Partners: 3 fixed per branch (+ any running simulation's). Region-level partners from before branches
+    # are kept so earlier orders can still be delivered; anything else is removed.
+    fixed = {f"{b['branchId']}-p{i}" for b in BRANCHES for i in range(1, 4)}
+    legacy = {f"{r}-p{i}" for r in REGION_IDS for i in range(1, 4)}
+    _wipe("partners", keep=lambda p: p["partnerId"] in fixed or p["partnerId"] in legacy or p.get("simulated"))
+    for b in BRANCHES:
+        for i, name in enumerate(b["partners"], 1):
+            pid = f"{b['branchId']}-p{i}"
+            current = db.get("partners", branchId=b["branchId"], partnerId=pid)
             if not current or (reset and not current.get("activeOrderId")):
-                db.put("partners", {"branchId": region, "partnerId": pid, "name": name, "availability": "available",
+                db.put("partners", {"branchId": b["branchId"], "partnerId": pid, "name": name, "availability": "available",
                                     "createdAt": now})
-    _wipe("inventory", keep=lambda i: i["branchId"] in REGION_IDS and i["itemType"] in OPENING_STOCK and not reset)
+    # Stock: each branch has its own. Region-level stock is kept for earlier orders.
+    _wipe("inventory", keep=lambda i: i["itemType"] in OPENING_STOCK and (
+        i["branchId"] in REGION_IDS or (i["branchId"] in BRANCH_BY_ID and not reset)))
     have = {(i["branchId"], i["itemType"]) for i in db.scan_all("inventory")}
     with db.table("inventory").batch_writer() as batch:
-        for r in REGIONS:
+        for b in BRANCHES:
             for item, qty in OPENING_STOCK.items():
-                if (r["branchId"], item) not in have:
-                    batch.put_item(Item={"branchId": r["branchId"], "itemType": item, "availableQty": qty,
+                if (b["branchId"], item) not in have:
+                    batch.put_item(Item={"branchId": b["branchId"], "itemType": item, "availableQty": qty,
                                          "reservedQty": 0, "deliveredQty": 0, "updatedAt": now})
-    for r in REGIONS:
-        db.put("activity", db.activity_item(r["branchId"], "setup", r["branchId"],
-                                            f"{r['name']} region ready (hub: {r['hub']}, {len(REAL_PARTNERS[r['branchId']])} delivery partners)",
+    for b in BRANCHES:
+        db.put("activity", db.activity_item(b["branchId"], "setup", b["branchId"],
+                                            f"{b['name']} branch ready ({REGION_NAMES[b['region']]} region, 3 delivery partners)",
                                             "admin"))
-    return 200, {"regions": [r["branchId"] for r in REGIONS], "reset": reset, "weather": refresh_all()}
+    return 200, {"regions": [r["branchId"] for r in REGIONS], "branches": len(BRANCHES), "reset": reset,
+                 "weather": refresh_all()}
 
 
 def staff(event):
