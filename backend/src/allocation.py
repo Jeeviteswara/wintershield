@@ -1,65 +1,66 @@
-"""Deterministic, stock-constrained allocation policy (pure functions).
+"""Stock-constrained allocation for one branch (pure functions).
 
-1. Keep requests that are Open or Partial (still have unmet quantity).
-2. Sort by effective band (coordinator overrides win), then score, then oldest first.
-3. Give each request min(unmet, available) of its item.
-4. Record whatever stays unmet; never allocate more than is in stock.
-5. Suggest one free volunteer per delivery, preferring the same zone.
+1. Eligible: orders still waiting for stock (PENDING or PARTIAL), not excluded by staff.
+2. Order: effective band (overrides win) -> score -> oldest first.
+3. Each order line gets min(still needed, available) of that item.
+4. Nothing is ever allocated beyond stock; leftovers are reported as unmet.
+5. Fully allocated orders are matched to one free delivery partner each.
 
-The plan is only a preview. allocate_handler commits each line in a
-DynamoDB transaction that re-checks stock, so a stale plan can't overspend.
+This is only a preview. The handler commits each order in a DynamoDB
+transaction that re-checks stock and the order version.
 """
 from scoring import BAND_RANK
 
-
-def priority_key(r):
-    return (-BAND_RANK.get(r.get("effectiveBand", "Normal"), 1), -r["score"], r["createdAt"])
+WAITING_FOR_STOCK = ("PENDING", "PARTIAL")
 
 
-def plan_allocation(scored_requests, inventory):
+def priority_key(o):
+    return (-BAND_RANK.get(o.get("effectiveBand", "Normal"), 1), -o.get("score", 0), o["createdAt"])
+
+
+def plan_allocation(scored_orders, inventory, exclude=()):
     available = {i["itemType"]: int(i.get("availableQty", 0)) for i in inventory}
-    eligible = [r for r in scored_requests if r.get("status") in ("Open", "Partial")]
+    eligible = [o for o in scored_orders if o.get("status") in WAITING_FOR_STOCK and o["orderId"] not in set(exclude)]
     eligible.sort(key=priority_key)
 
-    lines, unmet = [], []
-    for r in eligible:
-        need = int(r["qtyRequested"]) - int(r["qtyAllocated"])
-        have = available.get(r["itemType"], 0)
-        give = min(need, have)
-        if give > 0:
-            available[r["itemType"]] = have - give
-            lines.append({
-                "requestId": r["requestId"],
-                "zoneId": r["zoneId"],
-                "itemType": r["itemType"],
-                "qty": give,
-                "expectedAllocated": int(r["qtyAllocated"]),
-                "unmetAfter": need - give,
-                "score": r["score"],
-                "band": r.get("effectiveBand", r.get("band")),
+    plans, unmet = [], []
+    for o in eligible:
+        new_lines, give_total, short_total, changes = [], 0, 0, []
+        for line in o["lines"]:
+            need = int(line["qty"]) - int(line.get("allocated", 0))
+            have = available.get(line["itemType"], 0)
+            give = max(0, min(need, have))
+            available[line["itemType"]] = have - give
+            new_lines.append({**line, "allocated": int(line.get("allocated", 0)) + give})
+            if give:
+                changes.append({"itemType": line["itemType"], "qty": give})
+            give_total += give
+            short_total += need - give
+        if give_total:
+            plans.append({
+                "orderId": o["orderId"], "version": o["version"], "lines": new_lines, "changes": changes,
+                "newStatus": "ALLOCATED" if short_total == 0 else "PARTIAL",
+                "short": short_total, "score": o.get("score"), "band": o.get("effectiveBand"),
+                "customerName": o.get("customerName"), "cityName": o.get("cityName"), "createdAt": o["createdAt"],
             })
-        if need - give > 0:
-            unmet.append({"requestId": r["requestId"], "itemType": r["itemType"], "unmet": need - give})
-    return {"lines": lines, "unmet": unmet, "remaining": available}
+        if short_total:
+            unmet.append({"orderId": o["orderId"], "short": short_total,
+                          "items": [{"itemType": l["itemType"], "short": int(l["qty"]) - int(l["allocated"])}
+                                    for l in new_lines if int(l["qty"]) > int(l["allocated"])]})
+    return {"plans": plans, "unmet": unmet, "remaining": available}
 
 
-def free_volunteers(volunteers):
-    return [v for v in volunteers
-            if v.get("availability") == "available" and not v.get("activeTaskId")]
+def free_partners(partners):
+    return [p for p in partners if p.get("availability") == "available" and not p.get("activeOrderId")]
 
 
-def assign_volunteers(lines, volunteers):
-    """Mutates lines with volunteerId/volunteerName (None when nobody is free)."""
-    free = free_volunteers(volunteers)
-    for line in lines:
-        pick = next((v for v in free if v.get("zoneId") == line["zoneId"]), None)
-        if pick is None and free:
-            pick = free[0]
-        if pick:
-            free.remove(pick)
-            line["volunteerId"] = pick["volunteerId"]
-            line["volunteerName"] = pick.get("displayName", pick["volunteerId"])
+def assign_partners(plans, partners):
+    """Fully allocated orders get one free partner each, in priority order."""
+    free = free_partners(partners)
+    for p in plans:
+        if p["newStatus"] == "ALLOCATED" and free:
+            partner = free.pop(0)
+            p["partnerId"], p["partnerName"] = partner["partnerId"], partner.get("name", "Partner")
         else:
-            line["volunteerId"] = None
-            line["volunteerName"] = None
-    return lines
+            p["partnerId"], p["partnerName"] = None, None
+    return plans

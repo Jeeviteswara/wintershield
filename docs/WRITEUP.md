@@ -1,32 +1,31 @@
 # WinterShield: writeup
 
 ## Who it's for
-Small relief groups that hand out blankets, jackets and warm kits during cold spells: NGO coordinators, night-shelter and community-centre staff, and the volunteers who do the deliveries.
+- **People who need winter help**: families without heating, people sleeping outdoors, night shelters, community schools, and the volunteers who ask on their behalf.
+- **A relief organisation** with four regional hubs (Delhi, Kolkata, Mumbai, Bengaluru) that hand out blankets, warm clothes, food packs and first-aid kits, and the **main admin** who runs it.
 
 ## Why they'd use it this season
-In a north-Indian cold wave, requests pour in from many neighbourhoods at once, through phone calls, WhatsApp and word of mouth. Supplies and volunteers are limited. Coordinators juggle all of this in their heads or in a spreadsheet. Requests get missed, two volunteers go to the same place, and people are promised blankets that are already gone.
+December and January bring cold waves across North India. Shimla and Srinagar drop below freezing, and Delhi, Amritsar and Lucknow can feel close to 3–5 °C at night. Demand spikes in many cities at once, but each hub has limited stock and a few delivery partners. Requests usually arrive through calls and WhatsApp, so the most urgent ones get lost, stock is promised twice, and nobody knows whether help actually arrived.
 
-WinterShield gives the coordinator one screen that:
-
-* **ranks every request with reasons you can read**: "Marked urgent · Zone at 6.2°C · Waiting 3.0h · 20 of 20 still unmet",
-* **uses live temperature** for each area (Open-Meteo), and labels old readings as stale instead of pretending they're current,
-* **splits limited stock fairly**: highest priority first, never more than you have, and shortfalls shown honestly as unmet demand,
-* **turns each allocation into a volunteer task** that the volunteer updates from their phone: started, then delivered.
-
-The coordinator always has the final say. Any priority can be overridden with a reason, and nothing is reserved until they confirm.
+**With WinterShield:**
+- **A customer** orders in under a minute: city (or their location), name, items, number of people, how soon they need it, and a landmark. They see their priority score and follow live progress (*placed → reserved → partner assigned → on the way → delivered*) with a countdown, then tap **I Received My Order**. The order moves to their history with the confirmation time.
+- **The system** ranks each region's orders by a score anyone can read (urgency 40 %, tonight's cold 25 %, waiting time 20 %, unmet share 15 %), reserves stock in that order, and gives each free delivery partner the highest-priority order in its own region. A North order never goes to a partner from another region.
+- **The main admin** sees all of India: total active, high-priority, waiting, being delivered, completed and available partners; one page per region with its priority stack, partners and live deliveries; a permanent completed-orders history; and an activity log per region.
+- **Judges** can press **Start simulation** to watch 20 simulated orders across the 4 regions get scored, ranked, assigned and delivered by 12 simulated partners in under a minute, using the same backend logic as real orders. **Clear** removes only the simulated data.
 
 ## Where AWS fits
-* **Lambda** runs all the logic: scoring, allocation, task changes, weather.
-* **DynamoDB** stores everything. Its transactions with condition checks guarantee stock never goes negative and a volunteer never gets two active tasks, even if two coordinators click at the same moment.
-* **API Gateway** exposes the HTTP API.
-* **EventBridge Scheduler** refreshes weather every 30 minutes.
-* **Amplify** hosts the web app straight from GitHub.
-* **AWS SAM** defines and deploys the whole backend from one template.
+- **Cognito**: customer sign-up and verification; the main admin is invited by email. Only two account types.
+- **API Gateway**: HTTP API with a Cognito JWT authorizer.
+- **Lambda**: scoring, allocation, dispatch, the delivery engine, history and weather.
+- **DynamoDB**: every stock reservation and status change is a conditional transaction. Stock can't go negative and a partner can't hold two deliveries. Completed orders are never deleted.
+- **EventBridge Scheduler**: refreshes Open-Meteo weather for all 54 cities every 30 minutes and runs the delivery engine every minute.
+- **Amplify**: hosts the web app from GitHub.
+- **AWS SAM**: deploys it all from one template.
 
-All of it runs within the AWS Free Tier.
+Everything runs within the AWS Free Tier.
 
-## What it is not
-A prototype decision-support tool. The score is a transparent workflow rule, not a medical risk model. The demo uses fictional people and requests. It does not replace emergency services or official weather warnings.
+## Honest scope
+Prototype rules, not a medical risk model. City-level weather. Delivery partners and trip times are simulated by the system; no GPS tracking. A customer's phone number and address are stored only for their own delivery and shown only to the main admin. Not an emergency service.
 
-## What's next
-Real shelter capacity, sign-in for coordinators and volunteers (Cognito), multilingual request intake, route planning, and a pilot with a local NGO.
+## Next
+Partner mobile app with real GPS, route planning, SMS updates, multilingual ordering, shelter-bed availability, donor intake for restocking, and a pilot with a real NGO.

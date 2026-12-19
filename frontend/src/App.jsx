@@ -1,79 +1,44 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, API_URL } from "./api.js";
-import Coordinator from "./views/Coordinator.jsx";
-import RequestForm from "./views/RequestForm.jsx";
-import Volunteer from "./views/Volunteer.jsx";
-
-const TABS = [
-  ["coordinator", "Coordinator"],
-  ["request", "Request help"],
-  ["volunteer", "Volunteer"],
-];
+import { currentUser, signOut } from "./auth.js";
+import AuthPage from "./pages/AuthPage.jsx";
+import CustomerApp from "./pages/CustomerApp.jsx";
+import HQApp from "./pages/HQApp.jsx";
+import { useInterval } from "./components/ui.jsx";
+import Snow from "./components/Snow.jsx";
 
 export default function App() {
-  const [tab, setTab] = useState("coordinator");
-  const [data, setData] = useState(null);
+  const [user, setUser] = useState(() => currentUser());
+  const [network, setNetwork] = useState(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
-    try {
-      setData(await api.dashboard());
-      setError("");
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
+  const loadNetwork = useCallback(async () => {
     if (!API_URL) return;
-    refresh();
-    const id = setInterval(refresh, 10000);
-    return () => clearInterval(id);
-  }, [refresh]);
+    try { setNetwork(await api.publicBranches()); setError(""); } catch (e) { setError(e.message); }
+  }, []);
+  useEffect(() => { loadNetwork(); }, [loadNetwork]);
+  useInterval(loadNetwork, 120000);
 
+  const out = () => { signOut(); setUser(null); };
+
+  if (!API_URL) {
+    return <div className="center"><Snow /><div className="flash bad">Set VITE_API_URL in frontend/.env to the ApiUrl from sam deploy.</div></div>;
+  }
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <span className="logo" aria-hidden="true">❄</span>
-          <div>
-            <h1>WinterShield</h1>
-            <p>Winter relief requests → explainable priorities → fair allocation → tracked deliveries</p>
-          </div>
-        </div>
-        <nav className="tabs" role="tablist">
-          {TABS.map(([id, label]) => (
-            <button key={id} role="tab" aria-selected={tab === id}
-              className={tab === id ? "tab active" : "tab"} onClick={() => setTab(id)}>
-              {label}
-            </button>
-          ))}
-        </nav>
-      </header>
-
-      <div className="notice">
-        Demo data: all requests and volunteers are fictional. Weather is live from Open-Meteo where a reading is shown.
-        WinterShield suggests; a coordinator decides. It does not replace emergency services.
-      </div>
-
-      <main>
-        {!API_URL && (
-          <div className="card error">
-            Set <code>VITE_API_URL</code> in <code>frontend/.env</code> (or Amplify environment variables) to the
-            <code> ApiUrl</code> printed by <code>sam deploy</code>, then restart.
-          </div>
-        )}
-        {error && <div className="card error">Could not reach the API: {error}</div>}
-        {API_URL && loading && <div className="card muted">Loading…</div>}
-        {data && tab === "coordinator" && <Coordinator data={data} refresh={refresh} />}
-        {data && tab === "request" && <RequestForm data={data} refresh={refresh} />}
-        {data && tab === "volunteer" && <Volunteer data={data} refresh={refresh} />}
-      </main>
-
-      <footer>Built on AWS Amplify · API Gateway · Lambda · DynamoDB · EventBridge Scheduler</footer>
-    </div>
+    <>
+      <Snow />
+      {error && !user && <div className="flash bad top">Couldn't reach WinterShield: {error}</div>}
+      {!user && <AuthPage network={network} onSignedIn={setUser} />}
+      {user?.role === "customer" && <CustomerApp user={user} network={network} onSignOut={out} />}
+      {user?.role === "retired" && (
+        <div className="center"><div className="panel narrow">
+          <h2>This account type is no longer used</h2>
+          <p className="muted">WinterShield now has customer accounts and one main admin. Delivery partners are managed
+            automatically by the system, so branch and partner sign-ins have been retired.</p>
+          <button className="btn primary" onClick={out}>Sign out</button>
+        </div></div>
+      )}
+      {user?.role === "admin" && <HQApp user={user} onSignOut={out} />}
+    </>
   );
 }

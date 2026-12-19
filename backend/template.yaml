@@ -1,13 +1,13 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: WinterShield - winter relief request prioritisation and allocation (hackathon MVP)
+Description: WinterShield - winter relief ordering, prioritisation and delivery across 4 regional branches
 
 Parameters:
   DemoKey:
     Type: String
     NoEcho: true
     MinLength: 8
-    Description: Secret used by POST /admin/reset to reload demo data
+    Description: Admin key for POST /admin/setup and /admin/staff
 
 Globals:
   Function:
@@ -18,150 +18,229 @@ Globals:
     Timeout: 20
     Environment:
       Variables:
-        ZONES_TABLE: !Ref ZonesTable
-        REQUESTS_TABLE: !Ref RequestsTable
+        BRANCHES_TABLE: !Ref BranchesTable
         INVENTORY_TABLE: !Ref InventoryTable
-        VOLUNTEERS_TABLE: !Ref VolunteersTable
-        TASKS_TABLE: !Ref TasksTable
+        ORDERS_TABLE: !Ref OrdersTable
+        PARTNERS_TABLE: !Ref PartnersTable
         ACTIVITY_TABLE: !Ref ActivityTable
+        USER_POOL_ID: !Ref UserPool
 
 Resources:
-  # ---------- HTTP API ----------
+  # ---------- Sign-in (Amazon Cognito) ----------
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: wintershield-users
+      UserPoolTier: LITE
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AccountRecoverySetting:
+        RecoveryMechanisms: [{Name: verified_email, Priority: 1}]
+      Policies:
+        PasswordPolicy: {MinimumLength: 8, RequireLowercase: true, RequireNumbers: true, RequireUppercase: false, RequireSymbols: false}
+      Schema:
+        - {Name: name, AttributeDataType: String, Mutable: true, Required: true}
+        - {Name: branchId, AttributeDataType: String, Mutable: true}
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+        InviteMessageTemplate:
+          EmailSubject: Your WinterShield account
+          EmailMessage: "You have been added to WinterShield. Sign in with {username} and temporary password {####} - you will be asked to choose a new password."
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your WinterShield verification code
+        EmailMessage: "Your WinterShield verification code is {####}"
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: wintershield-web
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      ReadAttributes: [email, email_verified, name, custom:branchId]
+      WriteAttributes: [email, name]
+
+  BranchGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {UserPoolId: !Ref UserPool, GroupName: branch, Description: Branch staff}
+  PartnerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {UserPoolId: !Ref UserPool, GroupName: partner, Description: Delivery partners}
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {UserPoolId: !Ref UserPool, GroupName: admin, Description: Main admin (all regions)}
+
+  # ---------- HTTP API with Cognito JWT authorizer ----------
   Api:
     Type: AWS::Serverless::HttpApi
     Properties:
       CorsConfiguration:
         AllowOrigins: ["*"]
-        AllowMethods: [GET, POST, PATCH, OPTIONS]
-        AllowHeaders: [content-type, x-demo-key]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [content-type, authorization, x-demo-key]
+      Auth:
+        DefaultAuthorizer: CognitoJwt
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
+              audience: [!Ref UserPoolClient]
 
   # ---------- Lambda functions ----------
-  ReadFunction:
+  PublicFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: read_handler.handler
+      Handler: public_handler.handler
       Policies:
-        - DynamoDBReadPolicy: {TableName: !Ref ZonesTable}
-        - DynamoDBReadPolicy: {TableName: !Ref RequestsTable}
-        - DynamoDBReadPolicy: {TableName: !Ref InventoryTable}
-        - DynamoDBReadPolicy: {TableName: !Ref VolunteersTable}
-        - DynamoDBReadPolicy: {TableName: !Ref TasksTable}
-        - DynamoDBReadPolicy: {TableName: !Ref ActivityTable}
+        - DynamoDBReadPolicy: {TableName: !Ref BranchesTable}
       Events:
-        Dashboard: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /dashboard, Method: GET}}
+        Branches: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /public/branches, Method: GET, Auth: {Authorizer: NONE}}}
 
-  RequestsFunction:
+  CustomerFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: requests_handler.handler
+      Handler: customer_handler.handler
+      Timeout: 30
       Policies:
-        - DynamoDBReadPolicy: {TableName: !Ref ZonesTable}
-        - DynamoDBReadPolicy: {TableName: !Ref InventoryTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref ActivityTable}
-      Events:
-        Create: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /requests, Method: POST}}
-        Override: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /requests/{id}, Method: PATCH}}
-
-  AllocateFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      Handler: allocate_handler.handler
-      Policies:
-        - DynamoDBReadPolicy: {TableName: !Ref ZonesTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref BranchesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref PartnersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref OrdersTable}
         - DynamoDBCrudPolicy: {TableName: !Ref InventoryTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref VolunteersTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref TasksTable}
         - DynamoDBCrudPolicy: {TableName: !Ref ActivityTable}
       Events:
-        Allocate: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /allocate, Method: POST}}
+        Me: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /me, Method: GET}}
+        Place: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /orders, Method: POST}}
+        Mine: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /me/orders, Method: GET}}
+        Ack: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: "/orders/{id}/acknowledge", Method: POST}}
+        Cancel: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: "/orders/{id}/cancel", Method: POST}}
 
-  TasksFunction:
+  HqFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: tasks_handler.handler
+      Handler: hq_handler.handler
+      Timeout: 60
       Policies:
-        - DynamoDBReadPolicy: {TableName: !Ref ZonesTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref BranchesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref OrdersTable}
         - DynamoDBCrudPolicy: {TableName: !Ref InventoryTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref VolunteersTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref TasksTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref PartnersTable}
         - DynamoDBCrudPolicy: {TableName: !Ref ActivityTable}
       Events:
-        List: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /tasks, Method: GET}}
-        Act: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /tasks/{id}, Method: PATCH}}
+        Overview: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /hq/overview, Method: GET}}
+        Simulate: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /hq/simulate, Method: POST}}
+        History: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /hq/history, Method: GET}}
+        DeliveryEngine:
+          Type: ScheduleV2          # advances real deliveries every minute (EventBridge Scheduler)
+          Properties:
+            ScheduleExpression: rate(1 minute)
 
   WeatherFunction:
     Type: AWS::Serverless::Function
     Properties:
       Handler: weather_handler.handler
+      Timeout: 60
       Policies:
-        - DynamoDBCrudPolicy: {TableName: !Ref ZonesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref BranchesTable}
       Events:
         Every30Min:
           Type: ScheduleV2          # Amazon EventBridge Scheduler
           Properties:
             ScheduleExpression: rate(30 minutes)
-        Refresh: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /weather/refresh, Method: POST}}
 
   AdminFunction:
     Type: AWS::Serverless::Function
     Properties:
       Handler: admin_handler.handler
-      Timeout: 60
+      Timeout: 90
       Environment:
         Variables:
           DEMO_KEY: !Ref DemoKey
       Policies:
-        - DynamoDBCrudPolicy: {TableName: !Ref ZonesTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref BranchesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref OrdersTable}
         - DynamoDBCrudPolicy: {TableName: !Ref InventoryTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref VolunteersTable}
-        - DynamoDBCrudPolicy: {TableName: !Ref TasksTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref PartnersTable}
         - DynamoDBCrudPolicy: {TableName: !Ref ActivityTable}
+        - Statement:
+            - Effect: Allow
+              Action: [cognito-idp:AdminCreateUser, cognito-idp:AdminAddUserToGroup]
+              Resource: !GetAtt UserPool.Arn
       Events:
-        Reset: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /admin/reset, Method: POST}}
+        Setup: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /admin/setup, Method: POST, Auth: {Authorizer: NONE}}}
+        Staff: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /admin/staff, Method: POST, Auth: {Authorizer: NONE}}}
 
-  # ---------- DynamoDB (provisioned 2 RCU / 2 WCU each = 12 + 12, inside the 25/25 always-free tier) ----------
-  ZonesTable:
+  # ---------- DynamoDB (on-demand: no throttling during bursts; a demo costs a fraction of a cent) ----------
+  BranchesTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      AttributeDefinitions: [{AttributeName: zoneId, AttributeType: S}]
-      KeySchema: [{AttributeName: zoneId, KeyType: HASH}]
-      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
-  RequestsTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      AttributeDefinitions: [{AttributeName: requestId, AttributeType: S}]
-      KeySchema: [{AttributeName: requestId, KeyType: HASH}]
-      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+      AttributeDefinitions: [{AttributeName: branchId, AttributeType: S}]
+      KeySchema: [{AttributeName: branchId, KeyType: HASH}]
+      BillingMode: PAY_PER_REQUEST
+
   InventoryTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      AttributeDefinitions: [{AttributeName: itemType, AttributeType: S}]
-      KeySchema: [{AttributeName: itemType, KeyType: HASH}]
-      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
-  VolunteersTable:
+      AttributeDefinitions:
+        - {AttributeName: branchId, AttributeType: S}
+        - {AttributeName: itemType, AttributeType: S}
+      KeySchema:
+        - {AttributeName: branchId, KeyType: HASH}
+        - {AttributeName: itemType, KeyType: RANGE}
+      BillingMode: PAY_PER_REQUEST
+
+  OrdersTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      AttributeDefinitions: [{AttributeName: volunteerId, AttributeType: S}]
-      KeySchema: [{AttributeName: volunteerId, KeyType: HASH}]
-      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
-  TasksTable:
+      AttributeDefinitions:
+        - {AttributeName: orderId, AttributeType: S}
+        - {AttributeName: customerId, AttributeType: S}
+        - {AttributeName: branchId, AttributeType: S}
+        - {AttributeName: createdAt, AttributeType: S}
+      KeySchema: [{AttributeName: orderId, KeyType: HASH}]
+      BillingMode: PAY_PER_REQUEST
+      GlobalSecondaryIndexes:
+        - IndexName: byCustomer
+          KeySchema: [{AttributeName: customerId, KeyType: HASH}, {AttributeName: createdAt, KeyType: RANGE}]
+          Projection: {ProjectionType: ALL}
+        - IndexName: byBranch
+          KeySchema: [{AttributeName: branchId, KeyType: HASH}, {AttributeName: createdAt, KeyType: RANGE}]
+          Projection: {ProjectionType: ALL}
+
+  PartnersTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      AttributeDefinitions: [{AttributeName: taskId, AttributeType: S}]
-      KeySchema: [{AttributeName: taskId, KeyType: HASH}]
-      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+      AttributeDefinitions:
+        - {AttributeName: branchId, AttributeType: S}
+        - {AttributeName: partnerId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: branchId, KeyType: HASH}
+        - {AttributeName: partnerId, KeyType: RANGE}
+      BillingMode: PAY_PER_REQUEST
+
   ActivityTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      AttributeDefinitions: [{AttributeName: eventId, AttributeType: S}]
-      KeySchema: [{AttributeName: eventId, KeyType: HASH}]
-      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+      AttributeDefinitions:
+        - {AttributeName: branchId, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: branchId, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+      BillingMode: PAY_PER_REQUEST
 
 Outputs:
   ApiUrl:
-    Description: Paste this into frontend/.env as VITE_API_URL (and into Amplify environment variables)
+    Description: VITE_API_URL
     Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com"
+  UserPoolId:
+    Description: Cognito user pool ID
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Description: VITE_COGNITO_CLIENT_ID
+    Value: !Ref UserPoolClient
+  Region:
+    Description: VITE_COGNITO_REGION
+    Value: !Ref AWS::Region
