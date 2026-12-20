@@ -2,7 +2,7 @@
 
 **A winter relief network for India. People order blankets, warm clothes, food packs and first-aid kits. India is split into 4 regions with 42 branches in major and cold-belt cities; each order goes to the branch nearest the customer's area, which has its own stock, its own 3 delivery partners and its own priority queue. Orders are ranked by a priority score that uses each city's live cold, and the system gives every free partner the highest-priority order in its branch automatically.**
 
-> **Live app: https://wintershield.amplify.app** · Demo video: _add link_ · Writeup: [`docs/WRITEUP.md`](docs/WRITEUP.md)
+> **Live app: https://wintershield.amplify.app** · **Demo video: https://youtu.be/qSQXGcQreEQ** · Writeup: [`docs/WRITEUP.md`](docs/WRITEUP.md)
 
 ## Who uses it
 
